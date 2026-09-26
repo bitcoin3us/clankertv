@@ -13,3 +13,5 @@ is GPL-3.0-or-later (see LICENSE).
   included.
 - The launcher icon follows the ZapTV family style (ZapTV, BlockTV, ClipTV),
   also by ZapTV.org.
+
+`clankertv_core.py` and `clankertv_providers.py` are vendored from [zaptv-lib](https://github.com/bitcoin3us/zaptv-lib) (MIT, Copyright (c) 2026 ZapTV.org); the commit is recorded in `zaptv-lib.lock`. Edit them there, not here.

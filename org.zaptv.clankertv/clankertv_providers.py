@@ -1,12 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 ZapTV.org
-#
-# This file is part of ClankerTV. ClankerTV is free software: you can
-# redistribute it and/or modify it under the terms of the GNU General Public
-# License as published by the Free Software Foundation, either version 3 of
-# the License, or (at your option) any later version. It is distributed
-# WITHOUT ANY WARRANTY; see the GNU General Public License (LICENSE) for
-# details.
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 ZapTV.org
+# Part of zaptv-lib (https://github.com/bitcoin3us/zaptv-lib): MIT-licensed
+# modules shared by the ZapTV family of MicroPythonOS apps.
+# Originally written for ClankerTV.
 
 """Usage sources polled by the badge over Wi-Fi.
 
