@@ -1,0 +1,28 @@
+{
+  "port": 8765,
+  "bind": "0.0.0.0",
+  "poll_interval": 60,
+  "providers": [
+    { "type": "claude" },
+
+    { "type": "claude", "id": "claude-work", "name": "Claude (work)",
+      "config_dir": "~/.claude-work" },
+
+    { "type": "openai", "admin_key": "sk-admin-...", "budget": 50 },
+
+    { "type": "openrouter", "key": "sk-or-v1-..." },
+
+    { "type": "anthropic_api", "admin_key": "sk-ant-admin01-...", "budget": 100 },
+
+    { "type": "deepseek", "key": "sk-..." },
+
+    { "type": "xai", "management_key": "xai-...", "team_id": "..." },
+
+    { "type": "command", "id": "gemini", "name": "Gemini",
+      "cmd": "~/bin/gemini-usage.sh" },
+
+    { "type": "url", "id": "team", "name": "Team proxy",
+      "url": "http://proxy.local:9000/clankertv.json",
+      "headers": { "Authorization": "Bearer ..." } }
+  ]
+}

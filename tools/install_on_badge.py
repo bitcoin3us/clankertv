@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 ZapTV.org
+#
+# This file is part of ClankerTV. ClankerTV is free software: you can
+# redistribute it and/or modify it under the terms of the GNU General Public
+# License as published by the Free Software Foundation, either version 3 of
+# the License, or (at your option) any later version. It is distributed
+# WITHOUT ANY WARRANTY; see the GNU General Public License (LICENSE) for
+# details.
+"""Install ClankerTV on a MicroPythonOS badge over USB serial.
+
+    python3 tools/install_on_badge.py [/dev/cu.usbmodemXXX]
+    BADGE_MAC=a0:f2:62:e4:ab:f0 python3 tools/install_on_badge.py   # refuse any other board
+
+Builds dist/org.zaptv.clankertv_<version>.mpk, pushes it to the badge in
+base64 chunks through the OS's aioREPL (the only transport that is
+reliable while the UI runs; mpremote's `fs cp` is not), verifies the
+SHA-256, unpacks it with MPOS's own `AppManager.install_mpk` and registers
+the app. Slow (~300 B/s, a few minutes) but deterministic; when a badge
+runs the AppStore it is faster to serve the .mpk over HTTP and install
+from there.
+
+Needs the MicroPythonOS checkout's scripts/mpos_controller.py (looked for
+next to this repo as ../dev-mpos/MicroPythonOS, or set MPOS_DIR) and
+pyserial. Quit Sparrow Wallet first: it polls every serial port.
+"""
+import base64
+import glob
+import hashlib
+import json
+import os
+import sys
+import time
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, ".."))
+APP = "org.zaptv.clankertv"
+MPOS_DIR = os.environ.get("MPOS_DIR") or os.path.normpath(
+    os.path.join(REPO, "..", "dev-mpos", "MicroPythonOS"))
+
+
+def build_mpk():
+    version = json.load(open(os.path.join(REPO, APP, "MANIFEST.JSON")))["version"]
+    os.makedirs(os.path.join(REPO, "dist"), exist_ok=True)
+    out = os.path.join(REPO, "dist", "%s_%s.mpk" % (APP, version))
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr(zipfile.ZipInfo(APP + "/", (2025, 1, 1, 0, 0, 0)), b"")
+        for name in sorted(os.listdir(os.path.join(REPO, APP))):
+            if name.startswith(".") or name == "__pycache__":
+                continue
+            zi = zipfile.ZipInfo("%s/%s" % (APP, name), (2025, 1, 1, 0, 0, 0))
+            z.writestr(zi, open(os.path.join(REPO, APP, name), "rb").read())
+    return out
+
+
+def main():
+    port = sys.argv[1] if len(sys.argv) > 1 else (glob.glob("/dev/cu.usbmodem*") or [None])[0]
+    if not port:
+        sys.exit("no /dev/cu.usbmodem* device found; pass the port")
+    sys.path.insert(0, os.path.join(MPOS_DIR, "scripts"))
+    from mpos_controller import MPOSController
+
+    mpk = build_mpk()
+    data = open(mpk, "rb").read()
+    print("built %s (%d bytes); pushing to %s" % (os.path.relpath(mpk, REPO), len(data), port))
+    m = MPOSController(backend="serial", port=port, reset=False)
+    m.start()
+    try:
+        # Port names change on re-enumeration and several badges may be
+        # attached: always say which board this is before touching it.
+        ident = m.exec("import network, ubinascii, os; w = network.WLAN(network.STA_IF); "
+                       "print('mac', ubinascii.hexlify(w.config('mac'), ':').decode(), "
+                       "'|', os.uname().machine[:40])").decode().strip().splitlines()[-1]
+        print("  target: %s | display %sx%s" % (ident, m.display_size[0], m.display_size[1]))
+        want = os.environ.get("BADGE_MAC")
+        if want and want.lower() not in ident.lower():
+            sys.exit("  refusing: BADGE_MAC=%s does not match this board" % want)
+        m.exec("f = open('/clk.mpk', 'wb'); import ubinascii as _b")
+        chunk = 1536
+        t0 = time.time()
+        for i in range(0, len(data), chunk):
+            b64 = base64.b64encode(data[i:i + chunk]).decode()
+            out = m.exec("f.write(_b.a2b_base64('%s'))" % b64).decode()
+            if "Error" in out or "Traceback" in out:
+                sys.exit("chunk %d failed: %s" % (i, out))
+            print("\r  %d / %d bytes" % (min(i + chunk, len(data)), len(data)), end="", flush=True)
+        print("\n  transferred in %.0f s" % (time.time() - t0))
+        m.exec("f.close()")
+        remote = m.exec("import uhashlib, ubinascii; print(ubinascii.hexlify(uhashlib.sha256(open('/clk.mpk','rb').read()).digest()).decode())").decode().strip()
+        local = hashlib.sha256(data).hexdigest()
+        if remote != local:
+            sys.exit("SHA-256 mismatch (badge %s, local %s)" % (remote, local))
+        print("  sha256 verified")
+        print(m.exec_multiline("""
+def _inst():
+    import io, sys, os
+    from mpos import AppManager
+    try:
+        AppManager.install_mpk('/clk.mpk', 'apps/%s')
+        AppManager.refresh_apps()
+        print('installed:', sorted(os.listdir('/apps/%s')), 'registered:', AppManager.get('%s') is not None)
+    except Exception as e:
+        buf = io.StringIO(); sys.print_exception(e, buf); print('INSTALL FAILED', repr(e), buf.getvalue())
+_inst()
+""" % (APP, APP, APP)).decode().strip().splitlines()[-1])
+        m.exec("import os\ntry:\n    os.remove('/clk.mpk')\nexcept OSError:\n    pass")
+    finally:
+        m.stop()
+    print("done: open ClankerTV from the launcher")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,230 @@
+# ClankerTV
+
+A desk monitor for your Claude usage, with room for other AI providers, as
+a [MicroPythonOS](https://micropythonos.com) app. Part of the
+[ZapTV](https://www.zaptv.org) suite alongside ClipTV.
+
+Inspired by [Clawdmeter](https://github.com/HermannBjorgvin/Clawdmeter):
+the same session/weekly meters with reset countdowns and a mascot whose mood
+follows how fast you burn through your limits. Where Clawdmeter is custom
+firmware fed over Bluetooth by a host daemon, ClankerTV is an ordinary MPOS
+app that polls over Wi-Fi, either straight from the provider or through a
+small *bridge* on your computer.
+
+## What you see
+
+- **All providers** page: one row per provider with its primary meter.
+- One page per provider: every meter as a card with a big percentage, a bar,
+  "Resets in ..." countdown and a pace line. The white tick on a bar is where
+  you would be if usage were spread evenly across the window.
+- **Clanker**, the robot in the corner: its antenna LED shows the worst meter
+  (green / amber / red) and blinks faster as your usage rate climbs
+  (Idle / Steady / Busy / Flat out, same thresholds as Clawdmeter). Eyes
+  narrow to slits when you are flat out.
+- Header shows how old the reading is, and "stale" if polls keep failing.
+  A provider whose poll fails keeps its last reading with the error shown;
+  when Claude reports you are rate-limited the header says "Limit reached".
+
+Swipe left/right or use the arrows to change page; the gear opens settings.
+
+## Sources
+
+Set any combination in the app's settings:
+
+| Setting | What it polls | Where |
+| --- | --- | --- |
+| Bridge URL (+ secret) | The ClankerTV bridge on your computer: Claude via your Claude Code login, OpenAI costs, OpenRouter, and anything you script | LAN |
+| Claude token (direct) | `api.anthropic.com` with a long-lived token from `claude setup-token`; reads the unified rate-limit headers off a 1-token Haiku call, like Clawdmeter's daemon (so every poll spends one Haiku output token; 2 minutes is the default interval) | Badge |
+| OpenRouter API key | `openrouter.ai/api/v1/key`: credit used / limit, today / week / month spend | Badge |
+| DeepSeek API key | `api.deepseek.com/user/balance`: remaining balance (and granted credit) | Badge |
+| xAI management key + team ID | Management API: this cycle's spend against the soft spending limit, prepaid balance | Badge |
+
+All of this lives under **Settings → Connect** on the badge (Bridge, Setup
+token, API key). **Settings → Help** has "Works with" (which providers can
+and cannot be monitored) and "Connection method" (the comparison below).
+
+Tap **Try demo** on the first-launch screen to preview the dashboard with
+sample numbers; the preview lasts until you leave the app or add a source.
+
+### Which method?
+
+| | Setup token | Bridge | API key |
+| --- | --- | --- | --- |
+| Setup | `claude setup-token`, scan the QR — done | Run the bridge on your computer, enter URL + secret | — |
+| Needs a computer running | No | Yes, on the same Wi-Fi | — |
+| Credential on the badge | Yes (long-lived token in prefs) | No — only the bridge secret | Yes |
+| Cost per poll | 1 Haiku output token | Free (usage endpoint) or 1 token | — |
+| Data | Session + weekly (like Clawdmeter) | Same, plus per-model weekly buckets, extra usage, other providers | No Claude limits at all; spend meters only |
+| Watch out for | Copy the token cleanly (line wraps and hex-dump scans are auto-repaired) | **VPN clients with a kill switch (Obscura, Mullvad, Proton…) silently drop the badge's connections to the computer** even with their leak-protection options off; disconnect the VPN or allow LAN access. Firewall must allow python | `sk-ant-api…` keys are refused: they carry no subscription usage |
+
+Recommendation: the setup token is the simplest reliable choice for the
+badge; the bridge is the richer option when the computer is always on and
+not behind a VPN; API keys are only for pay-per-use meters (OpenRouter,
+DeepSeek and xAI from the badge; OpenAI and Anthropic API spend via the
+bridge).
+
+### Provider coverage
+
+| Provider | Built in | Notes |
+| --- | --- | --- |
+| Claude subscription (Pro/Max/Team limits) | Yes — token or bridge | Verified live |
+| Claude Enterprise / overage spend | Yes (untested live) | Same headers |
+| Anthropic API (Console) spend | Yes — bridge | Admin key; organisations only |
+| OpenAI API spend | Yes — bridge | Admin key + budget |
+| OpenRouter | Yes — badge | Verified (401 path) |
+| DeepSeek | Yes — badge or bridge | Balance endpoint |
+| xAI / Grok API | Yes — badge or bridge | Management key + team ID; docs-based, untested live |
+| Gemini API, Groq, Mistral, Together, Fireworks | Via `command`/`url` | No simple balance endpoint, or dashboard-only |
+| ChatGPT Plus/Pro, Gemini Advanced, Copilot, Cursor, local models | No | No public usage API; scraping only |
+
+Entering a token or key: the badge's *Scan QR* button is the easiest way.
+Whatever arrives is cleaned up automatically — surrounding and embedded
+whitespace is removed (a token copied out of a terminal often carries a
+line wrap), and a scan that comes out as a hex dump of the bytes
+(`73 6b 2d 61 …`) is decoded. If Claude answers "OAuth access token is
+invalid", the token text was altered; scan or paste it again.
+
+### The bridge
+
+Note: a VPN client with a kill switch on the computer (Obscura was the one
+tested; Mullvad and Proton behave the same) drops inbound LAN connections,
+so the badge times out even though the bridge is running. Obscura offers no
+exception list; disconnect it while the badge is in use, or use the setup
+token instead.
+
+`bridge/clankertv_bridge.py` is a standard-library-only Python 3 script. It
+polls providers every minute and serves them at `http://<your-mac>:8765/usage`
+behind a bearer secret it generates on first run. Claude usage comes from
+the OAuth login Claude Code already keeps fresh (macOS Keychain or
+`~/.claude/.credentials.json`); the bridge never refreshes the token itself.
+It first tries the usage endpoint behind Claude Code's `/usage` (free, and
+it includes the per-model weekly buckets), and falls back to the 1-token
+probe if that is unavailable.
+
+```bash
+./bridge/install-mac.sh          # LaunchAgent, starts at login
+tail -F ~/Library/Logs/clankertv-bridge.log
+```
+
+The log prints the URL and secret to type into the badge, and a single
+`http://...:8765/usage?key=...` string that does both; on a badge with a
+camera, make a QR code of that string and use the *Scan QR* button in the
+Bridge URL setting. On macOS the first poll triggers a Keychain prompt for
+the "Claude Code-credentials" item: click **Always Allow** so the
+LaunchAgent can read it unattended.
+
+Configure providers in `~/.config/clankertv/config.json`; see
+[`bridge/config.example.json`](bridge/config.example.json). Provider types:
+
+- `claude` — optional `config_dir` for a second Claude Code profile, or
+  `token` to pin a token.
+- `openai` — `admin_key` (an organization admin key) and a monthly `budget`
+  in dollars; uses the organization costs API.
+- `openrouter` — `key`.
+- `anthropic_api` — `admin_key` (`sk-ant-admin01-…`, organisations only) and
+  an optional monthly `budget`: Console pay-per-token spend this month via
+  the Admin API cost report (amounts are reported in cents and converted).
+- `deepseek` — `key`: remaining balance.
+- `xai` — `management_key` (Console → Settings → Management Keys, not an
+  inference key) and `team_id`: cycle spend vs. soft limit, prepaid balance.
+- `command` — `cmd`: any script that prints a record (or a list of records)
+  as JSON. The escape hatch for providers without a built-in poller.
+- `url` — any HTTP endpoint returning the same JSON, with optional `headers`.
+
+Run `python3 bridge/clankertv_bridge.py --once` to print the payload and
+exit.
+
+### Adding a provider
+
+Everything is normalised to one JSON shape, documented at the top of
+[`org.zaptv.clankertv/clankertv_core.py`](org.zaptv.clankertv/clankertv_core.py):
+
+```json
+{"id": "gemini", "name": "Gemini", "kind": "gemini", "ok": true, "plan": "Pro",
+ "meters": [{"label": "Daily", "pct": 12, "reset_in": 43200, "window": 86400},
+            {"label": "Month", "used": 3.5, "limit": 20, "unit": "$"}]}
+```
+
+`reset_in` is seconds from the moment of the reading, so the badge does not
+need a synchronised clock. Three ways to add one:
+
+1. **Script** — write anything that prints that JSON and add it to the bridge
+   config as a `command` provider. No Python required.
+2. **Bridge poller** — add a `poll_<name>(cfg)` function to
+   `bridge/clankertv_bridge.py` and register it in `POLLERS`.
+3. **On the badge** — subclass `Source` in
+   `org.zaptv.clankertv/clankertv_providers.py`, list its settings keys in
+   `SOURCE_TYPES`, and add the setting rows in `clankertv_settings.py`. Put
+   pure parsing in `clankertv_core.py` so it can be unit-tested on the desktop.
+
+## Artwork
+
+The logo follows the ZapTV family (same CRT, cream sticker outline, ink and
+gold): Clanker's head smashes out of the set towards the viewer, crossing
+the bezel top and bottom the way ZapTV's bolt does, with the glass and
+frame shattering outward around it as in BlockTV (nearest shards largest):
+
+- [`artwork/clankertv-tv-logo.svg`](artwork/clankertv-tv-logo.svg) — the
+  mark, hand-authored and the single source of truth.
+- `artwork/clankertv-logo-dark.svg` / `-light.svg` — mark + "ClankerTV!"
+  wordmark for dark and light backgrounds. Generated by
+  `tools/make_wordmark.py`, which outlines the text with fontTools from
+  LVGL's bundled Montserrat (OFL) so the files need no fonts installed.
+- `org.zaptv.clankertv/icon_64x64.png` — generated by
+  `tools/build_assets.py` (needs `brew install librsvg`) as an
+  indexed-palette PNG, because the MicroPythonOS PNG decoder does not draw
+  RGBA truecolour files. Sized like BlockTV's icon so the family matches
+  in the launcher.
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests          # pure-Python logic + bridge
+python3 tools/build_assets.py                  # regenerate the launcher icon
+python3 tools/make_wordmark.py                 # regenerate the full logos
+```
+
+For the desktop MPOS build, symlink `org.zaptv.clankertv` into
+`MicroPythonOS/internal_filesystem/apps/` and start the app with
+`AppManager.start_app("org.zaptv.clankertv")` from `mpos_controller.py`.
+
+## Notes on the Claude data
+
+- Subscription (Pro/Max) usage is only exposed to OAuth logins, never to
+  API keys. The bridge reuses the login Claude Code keeps fresh; the direct
+  mode needs a `claude setup-token` token. An `sk-ant-api...` key is refused
+  with a clear message.
+- The 5-hour "Session" and 7-day "Weekly" percentages and reset times come
+  from Anthropic's `anthropic-ratelimit-unified-*` headers (the same source
+  as Clawdmeter). The bridge prefers the usage endpoint behind Claude Code's
+  `/usage`, which adds the per-model weekly buckets and an "Extra usage"
+  meter; its dollar amounts assume the endpoint reports cents, which is
+  the one number in the app that has not been verified against a live
+  account (the percentage is taken as reported and is safe).
+- Reset countdowns are computed against the API reply's own `Date` header,
+  so the badge needs no synchronised clock.
+
+## Testing on a badge
+
+`tools/install_on_badge.py` builds `dist/org.zaptv.clankertv_<version>.mpk`
+and installs it on a MicroPythonOS badge over USB serial (through the OS's
+aioREPL, verified by SHA-256, unpacked by the OS's own installer). It needs
+the MicroPythonOS checkout's `scripts/mpos_controller.py` (`MPOS_DIR`) and
+pyserial, and takes a few minutes: the badge's serial console runs at a few
+hundred bytes per second while the UI is up. Quit Sparrow Wallet first; it
+polls every serial port. Verified 2026-09-23 on a Waveshare
+ESP32-S3-Touch-LCD-3.5 running MicroPythonOS 0.19.1: bridge polling over
+HTTP and a direct OpenRouter poll over HTTPS both work from the badge.
+
+## Privacy
+
+Credentials stay where you put them: the direct token and the OpenRouter key
+live in the app's preferences on the badge (masked in the settings list); the
+bridge reads your Claude Code login locally and only ever sends derived
+percentages to the badge, guarded by the secret. Nothing is sent anywhere
+else.
+
+## License
+
+GNU GPL v3 or later. ClankerTV contains no Clawdmeter code or assets; it
+re-implements the idea for MicroPythonOS.
