@@ -105,19 +105,30 @@ def main():
                 if remote == hashlib.sha256(data[:have]).hexdigest():
                     start = have
             print("  resuming at %d bytes" % start)
-        m.exec("f = open('/clk.mpk', %r); import ubinascii as _b" % ("r+b" if start else "wb"))
+        m.exec("f = open('/clk.mpk', %r); import ubinascii as _b, uhashlib as _h" % ("r+b" if start else "wb"))
         # Smaller chunks survive a lossy console better (CHUNK=512 for a
         # board whose USB serial is dropping bytes); 1536 is fastest.
         chunk = int(os.environ.get("CHUNK", "1536"))
         t0 = time.time()
         retries = 0
         for i in range(start, len(data), chunk):
-            b64 = base64.b64encode(data[i:i + chunk]).decode()
-            # Write at an explicit offset so a resent chunk lands in the
-            # same place; a lossy console garbles a chunk now and then
-            # (seen on an ESP32-P4 whose Wi-Fi co-processor was wedged).
+            piece = data[i:i + chunk]
+            b64 = base64.b64encode(piece).decode()
+            # The offset is part of the hash, so a digit dropped from the
+            # seek position is caught too, not only damage to the data.
+            digest = hashlib.sha256(b"%d:" % i + piece).hexdigest()
+            # Each chunk is checked on the badge before it is written, and
+            # written at its own offset so a resend lands in the same place.
+            # A lossy console (the ESP32-P4's USB-Serial-JTAG has no flow
+            # control) can drop bytes and still leave valid base64, so a
+            # decode error alone does not catch every corrupted chunk.
+            cmd = ("_o = %d\n"
+                   "_d = _b.a2b_base64('%s')\n"
+                   "if _b.hexlify(_h.sha256(b'%%d:' %% _o + _d).digest()).decode() != '%s':\n"
+                   "    raise ValueError('chunk hash')\n"
+                   "f.seek(_o); f.write(_d)" % (i, b64, digest))
             for attempt in range(6):
-                out = m.exec("f.seek(%d); f.write(_b.a2b_base64('%s'))" % (i, b64)).decode()
+                out = m.exec(cmd).decode()
                 if "Error" not in out and "Traceback" not in out:
                     break
                 retries += 1
@@ -126,11 +137,52 @@ def main():
             print("\r  %d / %d bytes (%d resent)" % (min(i + chunk, len(data)), len(data), retries),
                   end="", flush=True)
         print("\n  transferred in %.0f s" % (time.time() - t0))
+        local = hashlib.sha256(data).hexdigest()
+        for rnd in range(4):
+            m.exec("f.flush()")
+            remote = m.exec("import uhashlib, ubinascii; print(ubinascii.hexlify(uhashlib.sha256(open('/clk.mpk','rb').read()).digest()).decode())").decode().strip()
+            if remote == local:
+                break
+            # Repair: cut anything past the end (a chunk that landed at a
+            # wrong, larger offset), then hash the file block by block on
+            # the badge and resend only the blocks that differ.
+            m.exec("f.close()\n"
+                   "import os\n"
+                   "if os.stat('/clk.mpk')[6] > %d:\n"
+                   "    _keep = open('/clk.mpk', 'rb').read(%d)\n"
+                   "    with open('/clk.mpk', 'wb') as g:\n"
+                   "        g.write(_keep)\n"
+                   "    del _keep\n"
+                   "f = open('/clk.mpk', 'r+b')" % (len(data), len(data)))
+            got = m.exec("import uhashlib, ubinascii\n"
+                         "with open('/clk.mpk', 'rb') as g:\n"
+                         "    while True:\n"
+                         "        b = g.read(%d)\n"
+                         "        if not b:\n"
+                         "            break\n"
+                         "        print(ubinascii.hexlify(uhashlib.sha256(b).digest()).decode()[:16])" % chunk
+                         ).decode().split()
+            got = [x for x in got if len(x) == 16]
+            bad = [i for i in range(0, len(data), chunk)
+                   if i // chunk >= len(got)
+                   or got[i // chunk] != hashlib.sha256(data[i:i + chunk]).hexdigest()[:16]]
+            print("\n  repair round %d: %d block(s) differ" % (rnd + 1, len(bad)))
+            for i in bad:
+                piece = data[i:i + chunk]
+                cmd = ("_o = %d\n_d = _b.a2b_base64('%s')\n"
+                       "if _b.hexlify(_h.sha256(b'%%d:' %% _o + _d).digest()).decode() != '%s':\n"
+                       "    raise ValueError('chunk hash')\n"
+                       "f.seek(_o); f.write(_d)"
+                       % (i, base64.b64encode(piece).decode(),
+                          hashlib.sha256(b"%d:" % i + piece).hexdigest()))
+                for attempt in range(6):
+                    out = m.exec(cmd).decode()
+                    if "Error" not in out and "Traceback" not in out:
+                        break
         m.exec("f.close()")
         remote = m.exec("import uhashlib, ubinascii; print(ubinascii.hexlify(uhashlib.sha256(open('/clk.mpk','rb').read()).digest()).decode())").decode().strip()
-        local = hashlib.sha256(data).hexdigest()
         if remote != local:
-            sys.exit("SHA-256 mismatch (badge %s, local %s)" % (remote, local))
+            sys.exit("SHA-256 mismatch after repair (badge %s, local %s)" % (remote, local))
         print("  sha256 verified")
         print(m.exec_multiline("""
 def _inst():
