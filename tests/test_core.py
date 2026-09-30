@@ -108,6 +108,15 @@ class ClaudeParsing(unittest.TestCase):
         self.assertEqual((extra["used"], extra["limit"], extra["unit"]), (12.34, 50.0, "$"))
         self.assertAlmostEqual(extra["pct"], 24.68)
 
+    def test_usage_api_model_buckets(self):
+        doc = {"five_hour": {"utilization": 1, "resets_at": "2026-09-23T12:00:00Z"},
+               "seven_day_fable": {"utilization": 55, "resets_at": "2026-09-26T10:00:00Z"},
+               "seven_day_new_thing": {"utilization": 5, "resets_at": "2026-09-26T10:00:00Z"},
+               "seven_day_opus": {"utilization": 9, "resets_at": "2026-09-26T10:00:00Z"}}
+        rec = core.claude_from_usage_api(doc, self.NOW)
+        self.assertEqual([(m["label"], m["pct"]) for m in rec["meters"]],
+                         [("Session", 1.0), ("Weekly Opus", 9.0), ("Weekly Fable", 55.0), ("Weekly New Thing", 5.0)])
+
     def test_usage_api_unknown_shape(self):
         self.assertIsNone(core.claude_from_usage_api({"foo": 1}, self.NOW))
         self.assertIsNone(core.claude_from_usage_api("nope", self.NOW))

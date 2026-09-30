@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Clanker, the robot mascot drawn inside the ClankerTV app (bottom-left of the
+  dashboard), reproduced 1:1 from clankertv_ui.Mascot at the size the 3.5"
+  badge uses (28 px; the viewBox is in those pixels, so it scales cleanly).
+
+  Geometry (size s = 28): antenna LED  s//5 = 5 px circle, centred on top;
+  stem 2 px wide, s//6 = 4 px tall; head s x (s - 5 - 4) = 28 x 19, corner
+  radius s//6 = 4, 1 px border; eyes (s//5) x (head_h//3) = 5 x 6, radius 1,
+  centred at +/- s//5 = 5 px from the middle, 1 px above the head's centre.
+
+  Colours (app theme): head #1F1F1E with a #B0AEA5 border, stem #B0AEA5.
+  The LED and eyes show the worst usage level: green #7FA25A (drawn here),
+  amber #E0A040, red #D9534F; with no data they are #B0AEA5 / #FAF9F5.
+  Swap the two "level" fills below to recolour. In the app the LED blinks
+  (faster the harder you use Claude) and the eyes close to 1 px slits when
+  "Flat out"; this file is the resting, eyes-open, LED-on frame.
+
+  ClankerTV, GPL-3.0-or-later, ZapTV.org.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="280" height="280">
+  <!-- antenna LED (level colour) -->
+  <circle cx="14" cy="2.5" r="2.5" fill="#7FA25A"/>
+  <!-- antenna stem -->
+  <rect x="13" y="5" width="2" height="4" fill="#B0AEA5"/>
+  <!-- head: 1 px border drawn inside the 28 x 19 box, like LVGL does -->
+  <rect x="0.5" y="9.5" width="27" height="18" rx="3.5" fill="#1F1F1E" stroke="#B0AEA5" stroke-width="1"/>
+  <!-- eyes (level colour) -->
+  <rect x="6.5" y="14.5" width="5" height="6" rx="1" fill="#7FA25A"/>
+  <rect x="16.5" y="14.5" width="5" height="6" rx="1" fill="#7FA25A"/>
+</svg>

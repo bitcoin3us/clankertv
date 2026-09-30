@@ -4,7 +4,7 @@
   "short_description": "Desk monitor for Claude and other AI usage limits",
   "long_description": "ClankerTV keeps an eye on your AI usage from your desk. It shows Claude's session and weekly limits as meters with reset countdowns and an on-pace marker, and can watch other providers alongside (OpenRouter directly, OpenAI and anything else through the ClankerTV bridge running on your computer, which reuses your Claude Code login). Clanker, the little robot in the corner, blinks faster the harder you push. Inspired by Clawdmeter. Free software under the GNU GPL v3 or later.",
   "fullname": "org.zaptv.clankertv",
-  "version": "0.1.12",
+  "version": "0.1.14",
   "category": "utility",
   "activities": [
     {

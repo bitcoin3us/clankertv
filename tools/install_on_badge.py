@@ -12,6 +12,8 @@
 
     python3 tools/install_on_badge.py [/dev/cu.usbmodemXXX]
     BADGE_MAC=a0:f2:62:e4:ab:f0 python3 tools/install_on_badge.py   # refuse any other board
+    RESUME=1 CHUNK=768 python3 tools/install_on_badge.py ...        # continue an interrupted push
+    PACE=64,0.05 python3 tools/install_on_badge.py ...              # slow down for a lossy console
 
 Builds dist/org.zaptv.clankertv_<version>.mpk, pushes it to the badge in
 base64 chunks through the OS's aioREPL (the only transport that is
@@ -60,7 +62,22 @@ def main():
     if not port:
         sys.exit("no /dev/cu.usbmodem* device found; pass the port")
     sys.path.insert(0, os.path.join(MPOS_DIR, "scripts"))
+    import mpos_controller
     from mpos_controller import MPOSController
+
+    # PACE=64,0.05 writes the pasted code in 64-byte bursts 50 ms apart.
+    # Needed on a board whose USB console drops input that arrives faster
+    # than the REPL reads it (seen on the ESP32-P4); default is 256,0.02.
+    pace = os.environ.get("PACE")
+    if pace:
+        size, gap = pace.split(",")
+        size, gap = int(size), float(gap)
+
+        def _write_paced(self, payload, chunk_size=None):
+            for i in range(0, len(payload), size):
+                self.stream.write(payload[i:i + size])
+                self._drain(gap)
+        mpos_controller.AIOREPLClient._write_pasted = _write_paced
 
     mpk = build_mpk()
     data = open(mpk, "rb").read()
@@ -77,15 +94,37 @@ def main():
         want = os.environ.get("BADGE_MAC")
         if want and want.lower() not in ident.lower():
             sys.exit("  refusing: BADGE_MAC=%s does not match this board" % want)
-        m.exec("f = open('/clk.mpk', 'wb'); import ubinascii as _b")
-        chunk = 1536
+        start = 0
+        if os.environ.get("RESUME"):
+            # Keep whatever an interrupted push already wrote, if it matches.
+            have = m.exec("import os\ntry:\n    print(os.stat('/clk.mpk')[6])\nexcept OSError:\n    print(0)").decode().strip().splitlines()[-1]
+            have = int(have) if have.isdigit() else 0
+            have -= have % 4096
+            if have:
+                remote = m.exec("import uhashlib, ubinascii\nh = uhashlib.sha256()\nwith open('/clk.mpk', 'rb') as g:\n    h.update(g.read(%d))\nprint(ubinascii.hexlify(h.digest()).decode())" % have).decode().strip().splitlines()[-1]
+                if remote == hashlib.sha256(data[:have]).hexdigest():
+                    start = have
+            print("  resuming at %d bytes" % start)
+        m.exec("f = open('/clk.mpk', %r); import ubinascii as _b" % ("r+b" if start else "wb"))
+        # Smaller chunks survive a lossy console better (CHUNK=512 for a
+        # board whose USB serial is dropping bytes); 1536 is fastest.
+        chunk = int(os.environ.get("CHUNK", "1536"))
         t0 = time.time()
-        for i in range(0, len(data), chunk):
+        retries = 0
+        for i in range(start, len(data), chunk):
             b64 = base64.b64encode(data[i:i + chunk]).decode()
-            out = m.exec("f.write(_b.a2b_base64('%s'))" % b64).decode()
-            if "Error" in out or "Traceback" in out:
-                sys.exit("chunk %d failed: %s" % (i, out))
-            print("\r  %d / %d bytes" % (min(i + chunk, len(data)), len(data)), end="", flush=True)
+            # Write at an explicit offset so a resent chunk lands in the
+            # same place; a lossy console garbles a chunk now and then
+            # (seen on an ESP32-P4 whose Wi-Fi co-processor was wedged).
+            for attempt in range(6):
+                out = m.exec("f.seek(%d); f.write(_b.a2b_base64('%s'))" % (i, b64)).decode()
+                if "Error" not in out and "Traceback" not in out:
+                    break
+                retries += 1
+            else:
+                sys.exit("chunk at %d failed 6 times: %s" % (i, out))
+            print("\r  %d / %d bytes (%d resent)" % (min(i + chunk, len(data)), len(data), retries),
+                  end="", flush=True)
         print("\n  transferred in %.0f s" % (time.time() - t0))
         m.exec("f.close()")
         remote = m.exec("import uhashlib, ubinascii; print(ubinascii.hexlify(uhashlib.sha256(open('/clk.mpk','rb').read()).digest()).decode())").decode().strip()
