@@ -50,13 +50,20 @@ def _text_screen(title, body_text):
     screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
     screen.set_style_pad_all(DisplayMetrics.pct_of_width(3), lv.PART.MAIN)
     screen.set_style_border_width(0, lv.PART.MAIN)
+    screen.set_style_pad_row(DisplayMetrics.pct_of_height(5), lv.PART.MAIN)
     title_label = lv.label(screen)
     title_label.set_text(title)
     title_label.set_style_text_font(lv.font_montserrat_20, lv.PART.MAIN)
-    body = lv.label(screen)
-    body.set_width(lv.pct(100))
-    body.set_long_mode(lv.label.LONG_MODE.WRAP)
-    body.set_text(body_text)
+    add_focus_border(title_label)
+    # One label per paragraph, each a focus stop: a keypad only moves focus,
+    # and LVGL scrolls the focused paragraph into view, so a single long
+    # label would leave everything below the first screenful unreadable.
+    for paragraph in body_text.split("\n\n"):
+        body = lv.label(screen)
+        body.set_width(lv.pct(100))
+        body.set_long_mode(lv.label.LONG_MODE.WRAP)
+        body.set_text(paragraph)
+        add_focus_border(body)
     add_floating_back_button(screen)
     return screen
 

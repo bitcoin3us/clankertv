@@ -125,6 +125,7 @@ class ClankerTV(Activity):
         gear.set_style_text_color(t.dim, lv.PART.MAIN)
         gear.center()
         self._settings_btn.add_event_cb(self._settings_clicked, lv.EVENT.CLICKED, None)
+        self._settings_btn.add_event_cb(self._on_key, lv.EVENT.KEY, None)
         add_focus_border(self._settings_btn)
 
         self._next_btn = self._nav_button(footer, lv.SYMBOL.RIGHT, 1)
@@ -163,6 +164,7 @@ class ClankerTV(Activity):
         label.set_style_text_color(t.dim, lv.PART.MAIN)
         label.center()
         btn.add_event_cb(lambda e: self._change_page(delta), lv.EVENT.CLICKED, None)
+        btn.add_event_cb(self._on_key, lv.EVENT.KEY, None)
         add_focus_border(btn)
         return btn
 
@@ -264,6 +266,22 @@ class ClankerTV(Activity):
         self._page = (self._page + delta) % count
         self._render()
 
+    def _on_key(self, event):
+        """Left/right turn pages on a board with no touchscreen, like a swipe.
+
+        The board's keypad driver delivers the key to whatever holds focus
+        and separately moves focus itself, so this only answers the key."""
+        try:
+            key = event.get_key()
+        except Exception:
+            return
+        if self._page_count() < 2:
+            return
+        if key == lv.KEY.LEFT:
+            self._change_page(-1)
+        elif key == lv.KEY.RIGHT:
+            self._change_page(1)
+
     def _gesture(self, event):
         try:
             direction = lv.indev_active().get_gesture_dir()
@@ -362,6 +380,11 @@ class ClankerTV(Activity):
         card.remove_flag(lv.obj.FLAG.SCROLLABLE)
         card.add_flag(lv.obj.FLAG.EVENT_BUBBLE)
         card.add_flag(lv.obj.FLAG.GESTURE_BUBBLE)
+        # A keypad can only reach what holds focus, and LVGL scrolls the
+        # focused card into view: without this, a meter below the footer
+        # (Claude's third one) could never be read on a board with no touch.
+        add_focus_border(card)
+        card.add_event_cb(self._on_key, lv.EVENT.KEY, None)
         return card
 
     def _row(self, parent):
