@@ -17,10 +17,15 @@ small *bridge* on your computer.
 - One page per provider: every meter as a card with a big percentage, a bar,
   "Resets in ..." countdown and a pace line. The white tick on a bar is where
   you would be if usage were spread evenly across the window.
-- **Clanker**, the robot in the corner: its antenna LED shows the worst meter
-  (green / amber / red) and blinks faster as your usage rate climbs
-  (Idle / Steady / Busy / Flat out, same thresholds as Clawdmeter). Eyes
-  narrow to slits when you are flat out.
+- **Clanker**, the robot head from the logo in the bottom-left corner, shows
+  how things are going with animated eyes and mouth, most urgent first:
+  *angry* (a meter is at 80 % or more, or a limit is reached), *worried*
+  (a source failed or the reading is stale), *working hard* (usage climbing
+  fast enough to use up the 5-hour session before it resets), *working*
+  (usage climbing, or checking for new numbers), *tired* (a meter is at
+  50 % or more), *sleeping* (no new usage for 20 minutes, or nothing set up)
+  and otherwise *happy*. The status next to him says which. The rate
+  thresholds are Clawdmeter's.
 - Header shows how old the reading is, and "stale" if polls keep failing.
   A provider whose poll fails keeps its last reading with the error shown;
   when Claude reports you are rate-limited the header says "Limit reached".

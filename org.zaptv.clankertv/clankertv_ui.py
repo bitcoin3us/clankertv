@@ -8,11 +8,11 @@
 # WITHOUT ANY WARRANTY; see the GNU General Public License (LICENSE) for
 # details.
 
-"""Theme (colours, fonts, sizes) and the Clanker mascot."""
+"""Theme (colours, fonts, sizes) and Clanker, the mascot."""
 
 import lvgl as lv
 
-import clankertv_core as core
+import clankertv_face as face
 
 
 # Provider accent colours (header dot, overview names).
@@ -93,101 +93,114 @@ class Theme:
         return lbl
 
 
-# LED blink period (ms) per mood: the faster you burn, the faster it blinks.
-_BLINK_MS = (1600, 900, 450, 200)
-
-
 class Mascot:
-    """Clanker, a tiny robot head built from plain LVGL objects.
+    """Clanker, the robot head from the ClankerTV logo, drawn on a canvas.
 
-    The antenna LED shows the worst meter level (green/amber/red) and
-    blinks faster as the usage rate climbs; the eyes blink now and then
-    and turn into narrow slits when the rate is "Flat out".
+    The face shows how things are going: happy, sleeping, working, working
+    hard, tired, angry (near the limit) or worried (sources failing). Which
+    emotion, and every animation frame of it, comes from clankertv_face;
+    this class only draws the shapes it lists, and only when they change.
     """
 
-    def __init__(self, parent, theme, size):
-        t = self._t = theme
-        self._mood = core.MOOD_IDLE
-        self._level = None
+    def __init__(self, parent, theme, height):
+        self._t = theme
+        self.height = height
+        self.width = max(1, round(face.WIDTH * height / face.HEIGHT))
+        self._k = height / face.HEIGHT
+        self._emotion = face.SLEEPING
+        self._frame = 0
         self._timer = None
-        self._phase = 0
-        self._led_on = True
+        self._drawn = None
 
-        self.obj = lv.obj(parent)
-        t.plain(self.obj)
-        self.obj.set_size(size, size)
-        self.obj.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        self.obj = lv.canvas(parent)
+        self.obj.set_size(self.width, self.height)
+        # 4 bytes a pixel covers every native colour format.
+        self._buf = bytearray(self.width * self.height * 4)
+        self.obj.set_buffer(self._buf, self.width, self.height, lv.COLOR_FORMAT.NATIVE)
         self.obj.remove_flag(lv.obj.FLAG.CLICKABLE)
 
-        led = max(4, size // 5)
-        stem_h = max(3, size // 6)
-        head_h = size - led - stem_h
-        head_w = size
+        self._layer = lv.layer_t()
+        self._rect = lv.draw_rect_dsc_t()
+        lv.draw_rect_dsc_t.init(self._rect)
+        self._rect.bg_opa = lv.OPA.COVER
+        self._rect.border_width = 0
+        self._line = lv.draw_line_dsc_t()
+        lv.draw_line_dsc_t.init(self._line)
+        self._line.round_start = 1
+        self._line.round_end = 1
+        self._p1 = lv.point_precise_t()
+        self._p2 = lv.point_precise_t()
+        self._area = lv.area_t()
+        self._draw()
 
-        self._led = lv.obj(self.obj)
-        self._led.set_size(led, led)
-        self._led.set_style_radius(lv.RADIUS_CIRCLE, lv.PART.MAIN)
-        self._led.set_style_border_width(0, lv.PART.MAIN)
-        self._led.align(lv.ALIGN.TOP_MID, 0, 0)
+    @property
+    def emotion(self):
+        return self._emotion
 
-        stem = lv.obj(self.obj)
-        stem.set_size(2, stem_h)
-        stem.set_style_bg_color(t.dim, lv.PART.MAIN)
-        stem.set_style_border_width(0, lv.PART.MAIN)
-        stem.set_style_radius(0, lv.PART.MAIN)
-        stem.align(lv.ALIGN.TOP_MID, 0, led)
-
-        self._head = lv.obj(self.obj)
-        self._head.set_size(head_w, head_h)
-        self._head.set_style_bg_color(t.panel, lv.PART.MAIN)
-        self._head.set_style_border_color(t.dim, lv.PART.MAIN)
-        self._head.set_style_border_width(1, lv.PART.MAIN)
-        self._head.set_style_radius(max(2, size // 6), lv.PART.MAIN)
-        self._head.set_style_pad_all(0, lv.PART.MAIN)
-        self._head.align(lv.ALIGN.BOTTOM_MID, 0, 0)
-        self._head.remove_flag(lv.obj.FLAG.SCROLLABLE)
-
-        self._eye_w = max(3, head_w // 5)
-        self._eye_h = max(3, head_h // 3)
-        self._eyes = []
-        for dx in (-head_w // 5, head_w // 5):
-            eye = lv.obj(self._head)
-            eye.set_size(self._eye_w, self._eye_h)
-            eye.set_style_radius(1, lv.PART.MAIN)
-            eye.set_style_border_width(0, lv.PART.MAIN)
-            eye.align(lv.ALIGN.CENTER, dx, -1)
-            self._eyes.append(eye)
-        self._paint()
-
-    def set_mood(self, mood, level):
-        self._mood = mood
-        self._level = level
-        if self._timer:
-            self._timer.set_period(_BLINK_MS[mood] // 2)
-        self._paint()
+    def set_emotion(self, emotion):
+        if emotion != self._emotion:
+            self._emotion = emotion
+            self._frame = 0
+            self._draw()
 
     def start(self):
         if not self._timer:
-            self._timer = lv.timer_create(self._step, _BLINK_MS[self._mood] // 2, None)
+            self._timer = lv.timer_create(self._step, face.FRAME_MS, None)
 
     def stop(self):
         if self._timer:
             self._timer.delete()
             self._timer = None
 
-    def _paint(self):
-        t = self._t
-        color = t.level_color(self._level) if self._level is not None else t.dim
-        self._led.set_style_bg_color(color, lv.PART.MAIN)
-        self._led.set_style_bg_opa(lv.OPA.COVER if self._led_on else lv.OPA._20, lv.PART.MAIN)
-        slit = self._mood == core.MOOD_HEAVY
-        blink = self._phase % 12 == 0
-        h = 1 if (blink or slit) else self._eye_h
-        for eye in self._eyes:
-            eye.set_style_bg_color(t.text if self._level is None else color, lv.PART.MAIN)
-            eye.set_height(h)
-
     def _step(self, timer):
-        self._phase += 1
-        self._led_on = not self._led_on
-        self._paint()
+        self._frame += 1
+        self._draw()
+
+    def _x(self, x):
+        return int((x - face.LEFT) * self._k + 0.5)
+
+    def _y(self, y):
+        return int((y - face.TOP) * self._k + 0.5)
+
+    def _draw(self):
+        shapes = face.frame(self._emotion, self._frame)
+        if shapes == self._drawn:
+            return
+        self._drawn = shapes
+        self.obj.fill_bg(self._t.bg, lv.OPA.COVER)
+        self.obj.init_layer(self._layer)
+        k = self._k
+        for s in shapes:
+            kind = s[0]
+            if kind == "rrect" or kind == "circle":
+                if kind == "rrect":
+                    _, x1, y1, x2, y2, r, c = s
+                    radius = max(1, int(r * k + 0.5))
+                else:
+                    _, cx, cy, r, c = s
+                    x1, y1, x2, y2 = cx - r, cy - r, cx + r, cy + r
+                    radius = lv.RADIUS_CIRCLE
+                a = self._area
+                a.x1 = self._x(x1)
+                a.y1 = self._y(y1)
+                a.x2 = max(a.x1, self._x(x2) - 1)
+                a.y2 = max(a.y1, self._y(y2) - 1)
+                self._rect.radius = radius
+                self._rect.bg_color = lv.color_hex(c)
+                lv.draw_rect(self._layer, self._rect, a)
+            else:   # polyline
+                _, pts, width, c = s
+                # Cream strokes (eyelids, brows, smiles) get at least 2 px or
+                # they vanish on the 20-30 px heads the badges draw; the black
+                # grille bars stay thin so the mouth does not break into dots.
+                self._line.width = max(2 if c == face.CREAM else 1, int(width * k + 0.5))
+                self._line.color = lv.color_hex(c)
+                for i in range(len(pts) - 1):
+                    self._p1.x = self._x(pts[i][0])
+                    self._p1.y = self._y(pts[i][1])
+                    self._p2.x = self._x(pts[i + 1][0])
+                    self._p2.y = self._y(pts[i + 1][1])
+                    self._line.p1 = self._p1
+                    self._line.p2 = self._p2
+                    lv.draw_line(self._layer, self._line)
+        self.obj.finish_layer(self._layer)

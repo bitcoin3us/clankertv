@@ -32,6 +32,7 @@ from mpos import (
 
 import clankertv_common as common
 import clankertv_core as core
+import clankertv_face as face
 import clankertv_providers as providers
 from clankertv_settings import ClankerSettings
 from clankertv_ui import Mascot, Theme
@@ -52,6 +53,8 @@ class ClankerTV(Activity):
         self._whimsy = 0
         self._spin = 0
         self._trackers = {}         # record id -> RateTracker
+        self._last_pct = {}         # record id -> last primary-meter pct
+        self._last_rise = None      # time.time() usage last went up (for sleeping)
         self._swipe_tick = None     # lv tick of the last handled swipe
         self._live = []             # (record, meter, left, right, marker) to tick
         self._t = Theme(DisplayMetrics.width(), DisplayMetrics.height())
@@ -103,7 +106,7 @@ class ClankerTV(Activity):
         footer.set_style_pad_hor(t.pad, lv.PART.MAIN)
         footer.remove_flag(lv.obj.FLAG.SCROLLABLE)
 
-        self._mascot = Mascot(footer, t, t.footer_h - 6)
+        self._mascot = Mascot(footer, t, t.footer_h - 4)
         self._mascot.obj.align(lv.ALIGN.LEFT_MID, 0, 0)
 
         # One label carries "<status>  <freshness>" so the pair can never
@@ -146,7 +149,7 @@ class ClankerTV(Activity):
         switcher (or the settings cog when the switcher is hidden)."""
         t = self._t
         self._footer.update_layout()
-        left = (t.footer_h - 6) + t.pad
+        left = self._mascot.width + t.pad
         if self._prev_btn.has_flag(lv.obj.FLAG.HIDDEN):
             right = self._settings_btn.get_x()
         else:
@@ -252,6 +255,14 @@ class ClankerTV(Activity):
                 if tracker is None:
                     tracker = self._trackers[rec["id"]] = core.RateTracker()
                 tracker.sample(now, meter.get("pct"))
+            pct = meter.get("pct") if meter is not None else None
+            if pct is not None:
+                last = self._last_pct.get(rec["id"])
+                if last is not None and pct > last + 0.01:
+                    self._last_rise = now
+                self._last_pct[rec["id"]] = pct
+        if self._last_rise is None and self._last_pct:
+            self._last_rise = now
         self._fetched_at = now
         self._render()
 
@@ -530,9 +541,10 @@ class ClankerTV(Activity):
         elif self._fetched_at is not None:
             age = now - self._fetched_at
             stale = age > max(3 * self._interval, 180)
-            text = self._mood_text() + "  " + ("stale " if stale else "") + core.format_age(age)
+            text = self._mood_text(stale) + "  " + ("stale " if stale else "") + core.format_age(age)
         else:
             text, stale = "", False
+        self._mascot.set_emotion(self._emotion(stale))
         self._status.set_text(text)
         self._status.set_style_text_color(self._t.amber if stale else self._t.dim, lv.PART.MAIN)
 
@@ -554,12 +566,25 @@ class ClankerTV(Activity):
             mood = max(mood, tracker.mood())
         return mood
 
-    def _mood_text(self):
+    def _limit_reached(self):
+        return any(str(rec.get("status") or "").lower() == "rejected" for rec in self._records)
+
+    def _emotion(self, stale=False):
+        now = time.time()
+        return face.choose(
+            has_data=any(rec.get("meters") for rec in self._records),
+            fetching=self._fetching(),
+            mood=self._mood(),
+            worst_level=self._worst_level(),
+            limit_reached=self._limit_reached(),
+            errors=stale or any(rec.get("error") for rec in self._records),
+            quiet_s=(now - self._last_rise) if self._last_rise is not None else None,
+        )
+
+    def _mood_text(self, stale=False):
         if self._demo and not self._sources:
             return "Demo data"
-        if any(rec.get("error") for rec in self._records):
-            return "Some sources failed"
-        return core.MOOD_NAMES[self._mood()]
+        return face.label(self._emotion(stale), self._limit_reached())
 
     def _update_mood(self):
-        self._mascot.set_mood(self._mood(), self._worst_level())
+        self._mascot.set_emotion(self._emotion())

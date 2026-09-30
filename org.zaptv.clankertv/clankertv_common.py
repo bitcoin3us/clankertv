@@ -13,7 +13,7 @@
 from mpos import SharedPreferences
 
 APP_ID = "org.zaptv.clankertv"
-VERSION = "0.1.14"
+VERSION = "0.1.15"
 
 DEFAULT_POLL_INTERVAL = 120
 MIN_POLL_INTERVAL = 60

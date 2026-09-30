@@ -338,7 +338,8 @@ class AboutActivity(Activity):
             "providers.\n\n"
             "Meters show how much of each limit is used and when it resets. "
             "The white tick on a bar is where you would be if you spread "
-            "usage evenly over the window. Clanker's antenna blinks faster "
-            "the faster you burn through your session.\n\n"
+            "usage evenly over the window. Clanker, bottom left, shows how "
+            "it is going: happy, working, working hard, tired, sleeping, "
+            "worried when a source fails and angry near a limit.\n\n"
             "Inspired by Clawdmeter by Hermann Bjorgvin.\n"
             "ZapTV.org - GNU GPL v3 or later.")))
