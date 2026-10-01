@@ -61,7 +61,7 @@ LONG_BOARD_PRETTY = "Waveshare ESP32 S3 Touch LCD 3 5"
 SITE = "www.ZapTV.org"
 CREDIT = "A fully open-source app\nby Richard Nakamoto"
 LEGAL = "© 2026 ZapTV.org. Free software:\nGNU GPL v3 or later, no warranty."
-THIRD_PARTY = "Inspired by Clawdmeter by\nHermann Björgvin. zaptv-lib (MIT)."
+THIRD_PARTY = "Inspired by Hermann Björgvin's\nClawdmeter. Uses zaptv-lib (MIT)."
 SUBTITLE = "Version, credits and licence"
 READING = [
     "Reading the screen",
@@ -299,12 +299,16 @@ class TestClankerTVAbout(unittest.TestCase):
             raise OSError(2)
 
         self._patch("open", no_file)
-        DeviceInfo.set_hardware_id(None)
-        BuildInfo.version.release = None
-        items, _ = _content(self._open_about())
-        self.assertEqual(items[1:4], [("fact", "ClankerTV", "unknown"),
-                                      ("fact", "MicroPythonOS", "unknown"),
-                                      ("fact", "Hardware", "unknown")])
+        # None, and the placeholder DeviceInfo keeps when no board
+        # registered itself, both read "unknown".
+        for board in (None, "missing-hardware-info"):
+            DeviceInfo.set_hardware_id(board)
+            BuildInfo.version.release = None
+            items, _ = _content(self._open_about())
+            self.assertEqual(items[1:4], [("fact", "ClankerTV", "unknown"),
+                                          ("fact", "MicroPythonOS", "unknown"),
+                                          ("fact", "Hardware", "unknown")])
+            self._close()
 
     def test_logo_falls_back_to_the_app_name(self):
         for path in (None, "M:" + APP + "/MANIFEST.JSON"):   # missing, not a PNG
