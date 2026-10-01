@@ -131,7 +131,7 @@ def write_png(img, path, check):
     new = img.convert("RGBA")
     if os.path.exists(path):
         old = Image.open(path).convert("RGBA")
-        if old.size == new.size and ImageChops.difference(old, new).getbbox() is None:
+        if old.size == new.size and ImageChops.difference(old, new).getbbox(alpha_only=False) is None:
             print("  unchanged  %s" % rel)
             return False
     if check:
