@@ -205,7 +205,10 @@ For the desktop MPOS build, symlink `org.zaptv.clankertv` into
 `AppManager.start_app("org.zaptv.clankertv")` from `mpos_controller.py`.
 The graphical tests (`tests/test_keypad.py`, `tests/test_clankertv_about.py`)
 run on that build with `./scripts/test_runner.py /path/to/tests/<test>.py`
-from the MicroPythonOS checkout.
+from the MicroPythonOS checkout, and so does
+`tests/test_clankertv_usage_core.py`, which runs the Claude usage parser on
+MicroPython (its str lacks methods such as `title()` that the CPython tests
+take for granted). All three skip themselves under CPython.
 
 ## Notes on the Claude data
 
