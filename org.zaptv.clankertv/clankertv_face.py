@@ -14,7 +14,7 @@ Pure Python (no lvgl), so it runs on the badge and under CPython: the app
 draws the shapes on an LVGL canvas (clankertv_ui.Mascot) and
 tools/render_faces.py draws the same shapes with Pillow for previews.
 
-The head is the one from the ClankerTV logo, without its antenna: a gold
+The head is the one from the ClankerTV logo (no antenna, unlike the old mascot): a gold
 rim, a black face, cream eyes and mouth, gold ear tabs with a black slot.
 Coordinates are the logo's head units: (0, 0) is the centre of the head,
 which spans x -122..122 and y -96..96 (the ears reach x -142..142), so the
