@@ -47,13 +47,24 @@ def build_mpk():
     version = json.load(open(os.path.join(REPO, APP, "MANIFEST.JSON")))["version"]
     os.makedirs(os.path.join(REPO, "dist"), exist_ok=True)
     out = os.path.join(REPO, "dist", "%s_%s.mpk" % (APP, version))
-    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as z:
-        z.writestr(zipfile.ZipInfo(APP + "/", (2025, 1, 1, 0, 0, 0)), b"")
-        for name in sorted(os.listdir(os.path.join(REPO, APP))):
+    stamp = (2025, 1, 1, 0, 0, 0)       # fixed, so a build is reproducible
+
+    def add_dir(z, rel):
+        # The directory entry, then its entries in name order; a
+        # subdirectory (res/) is added in place, the same way.
+        z.writestr(zipfile.ZipInfo(rel + "/", stamp), b"")
+        for name in sorted(os.listdir(os.path.join(REPO, rel))):
             if name.startswith(".") or name == "__pycache__":
                 continue
-            zi = zipfile.ZipInfo("%s/%s" % (APP, name), (2025, 1, 1, 0, 0, 0))
-            z.writestr(zi, open(os.path.join(REPO, APP, name), "rb").read())
+            path = "%s/%s" % (rel, name)
+            if os.path.isdir(os.path.join(REPO, path)):
+                add_dir(z, path)
+            else:
+                z.writestr(zipfile.ZipInfo(path, stamp),
+                           open(os.path.join(REPO, path), "rb").read())
+
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as z:
+        add_dir(z, APP)
     return out
 
 

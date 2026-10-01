@@ -34,6 +34,10 @@ Outputs:
         splash). Thanks to the cream halo one file works on light and dark
         backgrounds. The stacked artwork/clankertv-lockup.svg is the
         family file itself and is not generated.
+    org.zaptv.clankertv/res/clankertv_lockup.png
+        That horizontal lockup at 290x65, for the About screen (which
+        draws it 44 px tall, like every ZapTV app). Indexed palette with
+        tRNS, like the icon.
 
 Renders with rsvg-convert (brew install librsvg), which ignores the mark's
 CSS eye animation and draws its resting frame. Reads nothing outside the
@@ -61,6 +65,8 @@ ICON_RENDER_PX = 1200      # render big, downscale once: keeps edges clean
 
 LOCKUP_MARK = 2.2          # mark height, in wordmark heights
 LOCKUP_GAP = 0.35          # mark -> wordmark gap, in wordmark heights
+LOCKUP_PNG_W = 290         # About logo source width; the height follows
+LOCKUP_RENDER_PX = 8 * LOCKUP_PNG_W
 
 
 def svg_parts(path):
@@ -96,6 +102,24 @@ def build_lockup_svg():
            " ".join(fmt(v) for v in wvb), wbody),
         "</svg>\n",
     ])
+
+
+def build_lockup_png():
+    """The horizontal lockup at LOCKUP_PNG_W, rendered big and downscaled
+    once, with the height taken from its viewBox (290x65)."""
+    svg = build_lockup_svg()
+    vw, vh = (float(v) for v in
+              re.search(r'viewBox="0 0 ([^ "]+) ([^ "]+)"', svg).groups())
+    with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False,
+                                     encoding="utf-8") as tmp:
+        tmp.write(svg)
+        path = tmp.name
+    try:
+        art = render(path, LOCKUP_RENDER_PX)
+    finally:
+        os.unlink(path)
+    size = (LOCKUP_PNG_W, round(LOCKUP_PNG_W * vh / vw))
+    return to_indexed(art.resize(size, Image.LANCZOS))
 
 
 def render(svg, width):
@@ -137,6 +161,7 @@ def write_png(img, path, check):
     if check:
         print("  WOULD WRITE %s %s" % (rel, new.size))
         return True
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     img.save(path, optimize=True)
     print("  wrote      %s %s %s (%d bytes)" % (rel, img.size, img.mode, os.stat(path).st_size))
     return True
@@ -169,6 +194,8 @@ def main():
     changed = write_png(build_icon(), os.path.join(APP, "icon_64x64.png"), check)
     changed |= write_text(build_lockup_svg(),
                           os.path.join(ART, "clankertv-lockup-horizontal.svg"), check)
+    changed |= write_png(build_lockup_png(),
+                         os.path.join(APP, "res", "clankertv_lockup.png"), check)
     print("done:", "changes pending" if (check and changed) else
           ("updated" if changed else "everything already current"))
 
