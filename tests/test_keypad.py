@@ -13,7 +13,11 @@ MicroPythonOS checkout, with the app linked in:
 """
 import unittest
 
-import lvgl as lv
+try:
+    import lvgl as lv
+except ImportError:
+    raise unittest.SkipTest("needs the MicroPythonOS desktop build")
+
 import mpos
 from mpos import Intent
 from mpos.ui.view import screen_stack
