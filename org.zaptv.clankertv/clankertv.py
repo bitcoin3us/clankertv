@@ -115,7 +115,9 @@ class ClankerTV(Activity):
         self._status = lv.label(footer)
         self._status.set_style_text_font(t.small_font, lv.PART.MAIN)
         self._status.set_style_text_color(t.dim, lv.PART.MAIN)
-        self._status.set_long_mode(lv.label.LONG_MODE.CLIP)
+        # Long quips scroll on narrow screens; the text is only re-set when
+        # it changes, so the scroll can run.
+        self._status.set_long_mode(lv.label.LONG_MODE.SCROLL_CIRCULAR)
         self._status.align_to(self._mascot.obj, lv.ALIGN.OUT_RIGHT_MID, t.pad, 0)
 
         self._settings_btn = lv.button(footer)
@@ -542,10 +544,14 @@ class ClankerTV(Activity):
             age = now - self._fetched_at
             stale = age > max(3 * self._interval, 180)
             text = self._mood_text(stale) + "  " + ("stale " if stale else "") + core.format_age(age)
+            line = None if stale or self._limit_reached() else face.quip(self._pace(), now)
+            if line:
+                text = line
         else:
             text, stale = "", False
         self._mascot.set_emotion(self._emotion(stale))
-        self._status.set_text(text)
+        if text != self._status.get_text():
+            self._status.set_text(text)
         self._status.set_style_text_color(self._t.amber if stale else self._t.dim, lv.PART.MAIN)
 
         if timer is not None:
@@ -565,6 +571,20 @@ class ClankerTV(Activity):
         for tracker in self._trackers.values():
             mood = max(mood, tracker.mood())
         return mood
+
+    def _pace(self):
+        """Ahead of or behind an even pace, over the fresh windowed meters."""
+        now = time.time()
+        diffs = []
+        for rec in self._records:
+            if rec.get("stale") or rec.get("error"):
+                continue
+            elapsed = now - (rec.get("age_base") or now)
+            for meter in rec.get("meters") or ():
+                expected = core.expected_pct(meter, elapsed)
+                if expected is not None and meter.get("pct") is not None:
+                    diffs.append((meter.get("window"), meter["pct"] - expected))
+        return face.pace(diffs)
 
     def _limit_reached(self):
         return any(str(rec.get("status") or "").lower() == "rejected" for rec in self._records)

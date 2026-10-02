@@ -56,6 +56,37 @@ class Choose(unittest.TestCase):
             self.assertTrue(face.label(emo))
 
 
+class PaceQuips(unittest.TestCase):
+    H5, D7 = 5 * 3600, 7 * 86400
+
+    def test_pace(self):
+        self.assertIsNone(face.pace([]))
+        self.assertIsNone(face.pace([(self.H5, 2), (self.D7, -3)]))           # within 5 points
+        self.assertEqual(face.pace([(self.H5, 12), (self.D7, -30)]), face.AHEAD)  # session over pace wins
+        self.assertEqual(face.pace([(self.H5, -40), (self.D7, -20)]), face.BEHIND)
+        # Behind only counts on the longest window (the weekly allowance).
+        self.assertIsNone(face.pace([(self.H5, -40), (self.D7, 0)]))
+        self.assertIsNone(face.pace([(None, -40), (self.H5, None)]))
+
+    def test_quip_slots_and_rotation(self):
+        cycle, show = face.QUIP_CYCLE_S, face.QUIP_S
+        self.assertIsNone(face.quip(None, cycle - 1))
+        for t in range(cycle - show):
+            self.assertIsNone(face.quip(face.BEHIND, t))
+        seen = set()
+        for c in range(4):
+            line = face.quip(face.BEHIND, c * cycle + cycle - 1)
+            self.assertIn(line, face.QUIPS[face.BEHIND])
+            seen.add(line)
+        self.assertEqual(seen, set(face.QUIPS[face.BEHIND]))      # both lines take turns
+        self.assertIn(face.quip(face.AHEAD, cycle - 1), face.QUIPS[face.AHEAD])
+
+    def test_wording(self):
+        self.assertEqual(face.QUIPS[face.BEHIND], ("Clank harder!", "Don't leave tokens on the table!"))
+        self.assertEqual(face.QUIPS[face.AHEAD],
+                         ("Easy! Go outside and touch grass.", "Step away from the computer!"))
+
+
 class Frames(unittest.TestCase):
     def test_every_frame_is_well_formed_and_inside_the_head(self):
         lo_x, hi_x = face.LEFT, face.LEFT + face.WIDTH

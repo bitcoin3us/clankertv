@@ -93,6 +93,56 @@ def choose(has_data, fetching=False, mood=0, worst_level=None, limit_reached=Fal
     return HAPPY
 
 
+# -- pace quips ------------------------------------------------------------
+
+AHEAD = "ahead"       # using the allowance faster than it refills
+BEHIND = "behind"     # on course to leave some of it unused
+
+QUIPS = {
+    BEHIND: ("Clank harder!", "Don't leave tokens on the table!"),
+    AHEAD: ("Easy! Go outside and touch grass.", "Step away from the computer!"),
+}
+
+# How far from an even pace (percentage points) before Clanker comments;
+# the same tolerance as the "On pace" line on the meters.
+PACE_TOLERANCE = 5
+
+# The status line shows a quip for the last QUIP_S seconds of every
+# QUIP_CYCLE_S, and the emotion and reading age the rest of the time.
+QUIP_CYCLE_S = 15
+QUIP_S = 6
+
+
+def pace(diffs, tolerance=PACE_TOLERANCE):
+    """AHEAD, BEHIND or None from (window_s, pct_used - pct_expected) pairs.
+
+    Ahead as soon as any windowed meter is over its even pace, since that
+    is the limit you will hit first. Behind only when the longest window
+    (the weekly limit, for Claude) is under pace: that is the allowance
+    that is lost for good when it resets.
+    """
+    diffs = [(w, d) for w, d in diffs if w and d is not None]
+    if not diffs:
+        return None
+    if any(d > tolerance for _, d in diffs):
+        return AHEAD
+    longest = max(diffs, key=lambda wd: wd[0])
+    if longest[1] < -tolerance:
+        return BEHIND
+    return None
+
+
+def quip(state, now_s):
+    """The quip to show at `now_s` (seconds), or None outside its slot."""
+    lines = QUIPS.get(state)
+    if not lines:
+        return None
+    now_s = int(now_s)
+    if now_s % QUIP_CYCLE_S < QUIP_CYCLE_S - QUIP_S:
+        return None
+    return lines[(now_s // QUIP_CYCLE_S) % len(lines)]
+
+
 def label(emotion, limit_reached=False):
     if emotion == ANGRY and limit_reached:
         return "Limit reached"

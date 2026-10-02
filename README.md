@@ -26,6 +26,12 @@ small *bridge* on your computer.
   50 % or more), *sleeping* (no new usage for 20 minutes, or nothing set up)
   and otherwise *happy*. The status next to him says which. The rate
   thresholds are Clawdmeter's.
+- Every 15 seconds the status line also gives Clanker's opinion of your
+  pace for a few seconds. When a meter is more than 5 points ahead of an
+  even pace (you'll hit that limit early): "Easy! Go outside and touch
+  grass." or "Step away from the computer!". When your weekly allowance is
+  more than 5 points behind (some of it will reset unused): "Clank harder!"
+  or "Don't leave tokens on the table!". Long lines scroll on small screens.
 - Header shows how old the reading is, and "stale" if polls keep failing.
   A provider whose poll fails keeps its last reading with the error shown;
   when Claude reports you are rate-limited the header says "Limit reached".
