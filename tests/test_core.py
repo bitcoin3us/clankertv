@@ -581,6 +581,22 @@ class Certificates(unittest.TestCase):
         self.assertEqual(self.get(lambda g: "ok", "http://192.168.1.20:8765/usage"), "ok")
         self.assertEqual(self.tried, [None])
 
+    def test_memory_is_given_back_after_a_poll(self):
+        import asyncio
+        P, seen = self.P, []
+
+        class Source:
+            id = name = "s"
+
+            async def fetch(self):
+                P._context = (0, object())
+                seen.append(P._context)
+                raise P.CertificateError("no")
+        results = asyncio.run(P.fetch_all([Source()]))
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(P._context, (None, None))
+        self.assertEqual(results[0][1][0]["error"], "no")
+
     def test_roots_are_certificates(self):
         import base64
         self.assertEqual(len(self.P.roots.GROUPS), 3)
