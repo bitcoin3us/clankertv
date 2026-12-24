@@ -10,6 +10,8 @@
 
 """App id, preferences and small shared helpers."""
 
+import time
+
 from mpos import SharedPreferences
 
 APP_ID = "org.zaptv.clankertv"
@@ -27,6 +29,26 @@ POLL_INTERVAL_OPTIONS = [
 
 # Settings that hold credentials: never shown in full on screen.
 SECRET_KEYS = ("bridge_secret", "claude_token", "openrouter_key", "deepseek_key", "xai_key")
+
+
+class Uptime:
+    """Seconds since creation, from the tick counter instead of the clock.
+
+    A badge without a battery-backed clock boots in the year 2000 and jumps
+    to today when NTP answers, often just after the first poll. Ages and
+    intervals taken from time.time() are then decades out. The counter
+    wraps after about twelve days, so call this at least every few days.
+    """
+
+    def __init__(self):
+        self._last = time.ticks_ms()
+        self._ms = 0
+
+    def __call__(self):
+        now = time.ticks_ms()
+        self._ms += max(0, time.ticks_diff(now, self._last))
+        self._last = now
+        return self._ms / 1000
 
 
 def get_prefs():

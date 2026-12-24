@@ -17,7 +17,6 @@ app that polls over Wi-Fi instead of being fed over BLE.
 """
 
 import logging
-import time
 
 import lvgl as lv
 
@@ -39,22 +38,27 @@ from clankertv_ui import Mascot, Theme
 
 logger = logging.getLogger(__name__)
 
+# After a poll that got nothing at all, try again this soon; then twice as
+# long each time, up to the refresh rate.
+RETRY_S = 30
+
 
 class ClankerTV(Activity):
 
     def onCreate(self):
         self._prefs = common.get_prefs()
-        self._records = []          # latest records, in display order
-        self._fetched_at = None     # time.time() of the last completed poll
-        self._last_attempt = None   # time.time() of the last poll start
+        self._now = common.Uptime()     # all times below are in its seconds
+        self._sources = []
+        self._demo = False
+        self._interval = common.DEFAULT_POLL_INTERVAL
+        self._last_attempt = None   # when the last poll started
+        self._failures = 0          # polls in a row that got nothing
+        self._was_offline = False   # the last poll found no Wi-Fi
         self._task = None
         self._timer = None
-        self._page = 0
         self._whimsy = 0
         self._spin = 0
-        self._trackers = {}         # record id -> RateTracker
-        self._last_pct = {}         # record id -> last primary-meter pct
-        self._last_rise = None      # time.time() usage last went up (for sleeping)
+        self._forget_readings()
         self._swipe_tick = None     # lv tick of the last handled swipe
         self._live = []             # (record, meter, left, right, marker) to tick
         self._t = Theme(DisplayMetrics.width(), DisplayMetrics.height())
@@ -146,6 +150,15 @@ class ClankerTV(Activity):
 
         self.setContentView(screen)
 
+    def _forget_readings(self):
+        self._records = []          # latest records, in display order
+        self._fetched_at = None     # when the newest reading was taken
+        self._page = 0
+        self._drawn_page = None     # the page the body shows now
+        self._trackers = {}         # record id -> RateTracker
+        self._last_pct = {}         # record id -> last primary-meter pct
+        self._last_rise = None      # when usage last went up (for sleeping)
+
     def _fit_status(self):
         """Give the status label every pixel between Clanker and the page
         switcher (or the settings cog when the switcher is hidden)."""
@@ -180,13 +193,12 @@ class ClankerTV(Activity):
         # Settings may have changed while we were away: start over.
         self._prefs.load()
         self._sources = providers.build_sources(self._prefs)
-        # "Try demo" on the setup screen is a one-off preview: it lasts
-        # until the app is left or a source is configured.
-        self._demo = False
         self._interval = common.poll_interval(self._prefs)
-        if not self._sources and not self._demo:
-            self._records = []
-            self._fetched_at = None
+        if self._demo or not self._sources:
+            # "Try demo" on the setup screen is a one-off preview. Its
+            # numbers must not pass for real ones once a source is added.
+            self._demo = False
+            self._forget_readings()
         self._render()
         self._timer = lv.timer_create(self._tick, 1000, None)
         self._mascot.start()
@@ -210,9 +222,10 @@ class ClankerTV(Activity):
     def _maybe_fetch(self, force=False):
         if self._fetching():
             return
-        now = time.time()
+        now = self._now()
         if not force and self._last_attempt is not None \
-                and now - self._last_attempt < self._interval:
+                and now - self._last_attempt < self._wait() \
+                and not (self._was_offline and self._online()):
             return
         self._last_attempt = now
         if not self._sources:
@@ -224,9 +237,16 @@ class ClankerTV(Activity):
         self._whimsy = (self._whimsy + 1) % len(core.WHIMSY)
         self._task = TaskManager.create_task(self._fetch_async())
 
+    def _wait(self):
+        """Seconds between the start of one poll and the next."""
+        if not self._failures:
+            return self._interval
+        return min(self._interval, RETRY_S << min(self._failures - 1, 5))
+
     async def _fetch_async(self):
         try:
-            if self._online():
+            self._was_offline = not self._online()
+            if not self._was_offline:
                 results = await providers.fetch_all(self._sources)
             else:
                 results = providers.offline_results(self._sources)
@@ -246,8 +266,17 @@ class ClankerTV(Activity):
             return True
 
     def _apply(self, results):
-        now = time.time()
+        now = self._now()
         self._records = core.merge_records(self._records, results, now)
+        if any(self._fresh(rec) for rec in self._records):
+            self._failures = 0
+        else:
+            self._failures += 1
+        # A source that is gone must not keep setting Clanker's mood.
+        ids = [rec["id"] for rec in self._records]
+        for known in (self._trackers, self._last_pct):
+            for gone in [i for i in known if i not in ids]:
+                del known[gone]
         for rec in self._records:
             if rec.get("stale"):
                 continue
@@ -265,8 +294,25 @@ class ClankerTV(Activity):
                 self._last_pct[rec["id"]] = pct
         if self._last_rise is None and self._last_pct:
             self._last_rise = now
-        self._fetched_at = now
+        # A failed poll keeps the old readings, so it must not make them
+        # look new. With no readings at all, count from the attempt.
+        taken = [rec["age_base"] for rec in self._records if rec.get("meters")]
+        self._fetched_at = max(taken) if taken else now
         self._render()
+
+    def _fresh(self, rec):
+        """The last poll of this record's provider worked."""
+        return not rec.get("stale") and not rec.get("error")
+
+    def _elapsed(self, rec):
+        """Seconds since the record's numbers were read."""
+        base = rec.get("age_base")
+        return 0 if base is None else self._now() - base
+
+    def _has_reset(self, rec, meter):
+        """The meter's window has reset since it was read, so its
+        percentage says nothing about now."""
+        return bool(meter.get("window")) and core.remaining(meter, self._elapsed(rec)) == 0
 
     # -- rendering ---------------------------------------------------------
 
@@ -315,10 +361,19 @@ class ClankerTV(Activity):
 
     def _render(self):
         t = self._t
-        self._body.clean()
-        self._live = []
         count = self._page_count()
         self._page = min(self._page, count - 1)
+        # A refresh rebuilds the page under the reader: put the scroll
+        # position and the keypad focus back afterwards.
+        scroll_y, focused = 0, None
+        if self._drawn_page == self._page:
+            scroll_y = self._body.get_scroll_y()
+            for i in range(self._body.get_child_count()):
+                if self._body.get_child(i).has_state(lv.STATE.FOCUSED):
+                    focused = i
+        self._drawn_page = self._page
+        self._body.clean()
+        self._live = []
         many = len(self._records) > 1
         self._pages_label.set_text("%d/%d" % (self._page + 1, count) if count > 1 else "")
         for btn in (self._prev_btn, self._next_btn):
@@ -331,11 +386,10 @@ class ClankerTV(Activity):
         self._fit_status()
 
         if not self._records:
+            self._set_title("ClankerTV", None)
             if not self._sources and not self._demo:
-                self._set_title("ClankerTV", None)
                 self._render_setup()
             else:
-                self._set_title("ClankerTV", None)
                 self._render_waiting()
         elif many and self._page == 0:
             self._set_title("All providers", None)
@@ -346,8 +400,17 @@ class ClankerTV(Activity):
             subtitle = core.status_text(rec) or rec.get("plan")
             self._set_title(rec["name"], subtitle)
             self._render_record(rec)
-        self._update_mood()
         self._tick(None)
+        if focused is not None and focused < self._body.get_child_count():
+            card = self._body.get_child(focused)
+            # Focusing scrolls the card into view, with an animation that
+            # would fight the restored position.
+            card.remove_flag(lv.obj.FLAG.SCROLL_ON_FOCUS)
+            lv.group_focus_obj(card)
+            card.add_flag(lv.obj.FLAG.SCROLL_ON_FOCUS)
+        if scroll_y > 0:
+            self._body.update_layout()
+            self._body.scroll_to_y(scroll_y, False)
 
     def _set_title(self, name, subtitle):
         self._title.set_text(name + ("  " + subtitle if subtitle else ""))
@@ -440,7 +503,7 @@ class ClankerTV(Activity):
             card = self._card()
             msg = rec["error"]
             if rec.get("stale"):
-                msg = "Showing last reading. " + msg
+                msg = "Last reading %s. %s" % (core.format_age(self._elapsed(rec)), msg)
             err = t.label(card, lv.SYMBOL.WARNING + " " + msg, t.small_font, t.red)
             err.set_width(lv.pct(100))
             err.set_long_mode(lv.label.LONG_MODE.WRAP)
@@ -478,7 +541,7 @@ class ClankerTV(Activity):
         top = self._row(card)
         name = t.label(top, rec["name"], t.body_font, t.accent(rec.get("kind")))
         name.align(lv.ALIGN.LEFT_MID, 0, 0)
-        meter = core.primary_meter(rec)
+        meter = core.headline_meter(rec)
         if meter is None:
             msg = rec.get("error") or "No data"
             err = t.label(card, msg, t.small_font, t.red)
@@ -512,9 +575,9 @@ class ClankerTV(Activity):
     # -- once a second -----------------------------------------------------
 
     def _tick(self, timer):
-        now = time.time()
+        now = self._now()
         for rec, meter, left, right, marker in self._live:
-            elapsed = now - (rec.get("age_base") or now)
+            elapsed = self._elapsed(rec)
             if right is None:
                 # Overview: one line of detail.
                 if rec.get("error"):
@@ -543,10 +606,11 @@ class ClankerTV(Activity):
         elif self._fetched_at is not None:
             age = now - self._fetched_at
             stale = age > max(3 * self._interval, 180)
-            text = self._mood_text(stale) + "  " + ("stale " if stale else "") + core.format_age(age)
-            line = None if stale or self._limit_reached() else face.quip(self._pace(), now)
-            if line:
-                text = line
+            text = self._quip(now)
+            if not text and self._failures and any(rec.get("meters") for rec in self._records):
+                text = "No update for " + core.format_duration(age)
+            elif not text:
+                text = self._mood_text(stale) + "  " + core.format_age(age)
         else:
             text, stale = "", False
         self._mascot.set_emotion(self._emotion(stale))
@@ -561,6 +625,8 @@ class ClankerTV(Activity):
         worst = None
         for rec in self._records:
             for meter in rec.get("meters") or ():
+                if self._has_reset(rec, meter):
+                    continue
                 lvl = core.level(meter.get("pct"))
                 if lvl is not None and (worst is None or lvl > worst):
                     worst = lvl
@@ -574,23 +640,35 @@ class ClankerTV(Activity):
 
     def _pace(self):
         """Ahead of or behind an even pace, over the fresh windowed meters."""
-        now = time.time()
         diffs = []
         for rec in self._records:
-            if rec.get("stale") or rec.get("error"):
+            if not self._fresh(rec):
                 continue
-            elapsed = now - (rec.get("age_base") or now)
             for meter in rec.get("meters") or ():
-                expected = core.expected_pct(meter, elapsed)
-                if expected is not None and meter.get("pct") is not None:
-                    diffs.append((meter.get("window"), meter["pct"] - expected))
+                expected = core.expected_pct(meter, self._elapsed(rec))
+                if expected is not None and meter.get("pct") is not None \
+                        and not self._has_reset(rec, meter):
+                    diffs.append((meter["window"], meter["pct"] - expected,
+                                  meter.get("used") is None))
         return face.pace(diffs)
 
+    def _quip(self, now):
+        """Clanker's comment on your pace, when it is time for one."""
+        if self._failures or self._limit_reached():
+            return None
+        pace = self._pace()
+        if pace == face.BEHIND and self._worst_level() == 2:
+            return None         # no "Clank harder!" from an angry face
+        return face.quip(pace, now)
+
     def _limit_reached(self):
-        return any(str(rec.get("status") or "").lower() == "rejected" for rec in self._records)
+        for rec in self._records:
+            if str(rec.get("status") or "").lower() == "rejected" \
+                    and not any(self._has_reset(rec, m) for m in rec.get("meters") or ()):
+                return True
+        return False
 
     def _emotion(self, stale=False):
-        now = time.time()
         return face.choose(
             has_data=any(rec.get("meters") for rec in self._records),
             fetching=self._fetching(),
@@ -598,13 +676,11 @@ class ClankerTV(Activity):
             worst_level=self._worst_level(),
             limit_reached=self._limit_reached(),
             errors=stale or any(rec.get("error") for rec in self._records),
-            quiet_s=(now - self._last_rise) if self._last_rise is not None else None,
+            quiet_s=(self._now() - self._last_rise) if self._last_rise is not None else None,
         )
 
     def _mood_text(self, stale=False):
         if self._demo and not self._sources:
             return "Demo data"
-        return face.label(self._emotion(stale), self._limit_reached())
-
-    def _update_mood(self):
-        self._mascot.set_emotion(self._emotion())
+        return face.label(self._emotion(stale), self._limit_reached(),
+                          partial=any(self._fresh(rec) for rec in self._records))

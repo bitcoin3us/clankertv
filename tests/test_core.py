@@ -68,6 +68,36 @@ class ClaudeParsing(unittest.TestCase):
         self.assertAlmostEqual(w["pct"], 28.1)
         self.assertEqual(w["reset_in"], 3 * 86400)
 
+    def test_weekly_limit_reached_while_session_is_allowed(self):
+        p = "anthropic-ratelimit-unified-"
+        h = {p + "5h-utilization": "0.05", p + "7d-utilization": "1",
+             p + "5h-status": "allowed", p + "7d-status": "rejected"}
+        self.assertEqual(core.status_text(core.claude_from_headers(h, self.NOW)), "Limit reached")
+        h[p + "7d-status"] = "allowed_warning"
+        self.assertEqual(core.status_text(core.claude_from_headers(h, self.NOW)), "Near limit")
+        # Overage being switched off says nothing about the limits.
+        h.update({p + "7d-status": "allowed", p + "overage-status": "rejected"})
+        self.assertEqual(core.status_text(core.claude_from_headers(h, self.NOW)), "")
+        self.assertIsNone(core.worst_status(None, ""))
+
+    def test_usage_api_full_bucket_is_limit_reached(self):
+        def status(**pct):
+            doc = {k: {"utilization": v, "resets_at": "2026-09-26T10:00:00Z"} for k, v in pct.items()}
+            return core.claude_from_usage_api(doc, self.NOW)["status"]
+        self.assertEqual(status(five_hour=5, seven_day=100), "rejected")
+        self.assertIsNone(status(five_hour=5, seven_day=99))
+        self.assertIsNone(status(five_hour=5, seven_day=60, seven_day_opus=100))
+
+    def test_headline_meter(self):
+        def head(*pcts):
+            rec = core.make_record("c", "C", [core.make_meter(str(i), p) for i, p in enumerate(pcts)])
+            return core.headline_meter(rec)["label"]
+        self.assertEqual(head(5, 60), "0")          # the session, as long as nothing is red
+        self.assertEqual(head(5, 85, 95), "2")
+        self.assertEqual(head(90, 85), "0")
+        self.assertEqual(head(None, 95), "1")
+        self.assertIsNone(core.headline_meter(core.make_record("c", "C")))
+
     def test_enterprise_headers(self):
         headers = {
             "anthropic-ratelimit-unified-overage-utilization": "0.12",
@@ -132,6 +162,13 @@ class OtherProviders(unittest.TestCase):
         self.assertAlmostEqual(credit["pct"], 20.6)
         self.assertEqual(rec["meters"][1]["label"], "Today")
         self.assertEqual(core.format_amount(credit), "$4.12 of $20.00")
+
+    def test_openrouter_limit_that_resets(self):
+        # `usage` is all-time; only limit - limit_remaining is this month's.
+        rec = core.openrouter_from_key({"data": {"usage": 900, "limit": 100, "limit_reset": "monthly",
+                                                 "limit_remaining": 74.5, "usage_monthly": 25.5}})
+        limit = rec["meters"][0]
+        self.assertEqual((limit["label"], limit["used"], limit["pct"]), ("Monthly limit", 25.5, 25.5))
 
     def test_openrouter_no_limit(self):
         rec = core.openrouter_from_key({"data": {"usage": 12.4, "limit": None}})
@@ -427,6 +464,54 @@ class Providers(unittest.TestCase):
         self.assertEqual(sources[3].team, "t1")
         self.assertEqual(sources[1].token, tok)
         self.assertEqual(sources[0].url, "http://b/usage?key=k")
+
+
+class Requests(unittest.TestCase):
+    """What each source makes of a reply, with the HTTP call faked."""
+
+    def fetch(self, source, *replies):
+        import asyncio
+        import clankertv_providers as P
+        queue = list(replies)
+
+        async def fake(method, url, headers=None, body=None, **kw):
+            reply = queue.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        real, P.http_request = P.http_request, fake
+        try:
+            return asyncio.run(source.fetch())[0]
+        finally:
+            P.http_request = real
+
+    def test_claude_failures_are_explained(self):
+        import clankertv_providers as P
+        src = P.ClaudeDirectSource("sk-ant-oat01-x")
+        self.assertIn("update ClankerTV", self.fetch(src, (404, {}, b"{}"))["error"])
+        self.assertIn("rate-limiting", self.fetch(src, (429, {}, b"{}"))["error"])
+        self.assertIn("HTTP 401", self.fetch(src, (401, {}, b"{}"))["error"])
+        full = {"anthropic-ratelimit-unified-5h-utilization": "1",
+                "anthropic-ratelimit-unified-5h-status": "rejected"}
+        rec = self.fetch(src, (429, full, b"{}"))
+        self.assertEqual((rec["ok"], rec["status"], rec["meters"][0]["pct"]), (True, "rejected", 100.0))
+
+    def test_xai_counts_days_from_the_reply(self):
+        import clankertv_providers as P
+        src = P.XAISource("xai-k", "t")
+        preview = b'{"coreInvoice": {"amountBeforeVat": {"val": "500"}}}'
+        limits = b'{"spendingLimits": {"softSl": {"val": "1000"}}}'
+        date = {"date": "Mon, 30 Mar 2026 00:00:00 GMT"}
+        rec = self.fetch(src, (200, date, preview), (200, {}, limits), (200, {}, b"{}"))
+        self.assertEqual((rec["meters"][0]["pct"], rec["meters"][0]["reset_in"]), (50.0, 2 * 86400))
+        self.assertIn("Timed out", self.fetch(src, TimeoutError())["error"])
+
+    def test_bridge_url_and_reply(self):
+        import clankertv_providers as P
+        self.assertEqual(P.BridgeSource("10.0.0.2:8765/usage").url, "http://10.0.0.2:8765/usage")
+        self.assertEqual(P.BridgeSource("https://b/usage").url, "https://b/usage")
+        rec = self.fetch(P.BridgeSource("http://b"), (200, {}, b"<html>"))
+        self.assertIn("check the URL", rec["error"])
 
 
 class Status(unittest.TestCase):

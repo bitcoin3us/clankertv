@@ -15,7 +15,7 @@ import lvgl as lv
 import clankertv_face as face
 
 
-# Provider accent colours (header dot, overview names).
+# Provider accent colours (overview names).
 ACCENTS = {
     "claude": 0xD97757,
     "openai": 0x10A37F,
@@ -55,7 +55,6 @@ class Theme:
         self.radius = 8
         self.header_h = 30 if small else 40
         self.footer_h = 26 if small else 34
-        self.dot = 10 if small else 12
         self.bar_h = 8 if small else 12
         self.title_font = lv.font_montserrat_16 if small else lv.font_montserrat_20
         self.body_font = lv.font_montserrat_14 if small else lv.font_montserrat_16

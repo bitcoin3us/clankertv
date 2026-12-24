@@ -222,16 +222,21 @@ def poll_claude(cfg):
                 return core.error_record(pid, name, "Network error: %s" % e, kind="claude")
     # Fallback: the 1-token probe and its rate-limit headers.
     body = json.dumps({
-        "model": "claude-haiku-4-5-20251001",
+        "model": core.CLAUDE_PROBE_MODEL,
         "max_tokens": 1,
         "messages": [{"role": "user", "content": "hi"}],
     })
     headers["Content-Type"] = "application/json"
     status, hdrs, data = http("POST", CLAUDE_MESSAGES_URL, headers, body)
-    if status not in (200, 429):
-        return core.error_record(pid, name, http_error(status, data), kind="claude")
+    failed = None
+    if status != 200:
+        failed = core.error_record(
+            pid, name, core.claude_probe_error(status) or http_error(status, data), kind="claude")
+        if status != 429:
+            return failed
     now = core.parse_http_date(hdrs.get("date")) or time.time()
-    return core.claude_from_headers(hdrs, now, pid, name)
+    record = core.claude_from_headers(hdrs, now, pid, name)
+    return record if record["ok"] or failed is None else failed
 
 
 def poll_openai(cfg):
@@ -440,8 +445,15 @@ class State:
                 "providers": out}
 
 
+def same_secret(given, expected):
+    """compare_digest() raises on str arguments that are not ASCII."""
+    return secrets.compare_digest(given.encode("utf-8", "replace"), expected.encode("utf-8"))
+
+
 def make_handler(state, secret):
     class Handler(BaseHTTPRequestHandler):
+        timeout = 15        # a client that connects and says nothing
+
         def log_message(self, fmt, *args):
             # Routine polls are silent; the default format would also print
             # the request line, and with it a ?key= secret.
@@ -463,12 +475,12 @@ def make_handler(state, secret):
             if not secret:
                 return True
             auth = self.headers.get("Authorization", "")
-            if secrets.compare_digest(auth, "Bearer " + secret):
+            if same_secret(auth, "Bearer " + secret):
                 return True
             # ?key= lets the whole setup be one string (one QR code) on the
             # badge. It only ever travels over the LAN.
             for key in parse_qs(query).get("key", ()):
-                if secrets.compare_digest(key, secret):
+                if same_secret(key, secret):
                     return True
             return False
 
@@ -502,11 +514,10 @@ def load_or_create_secret(cfg):
     if SECRET_FILE.exists():
         return SECRET_FILE.read_text().strip()
     secret = secrets.token_urlsafe(12)
-    SECRET_FILE.write_text(secret + "\n")
-    try:
-        SECRET_FILE.chmod(0o600)
-    except OSError:
-        pass
+    # Created private, rather than made private a moment later.
+    fd = os.open(SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(secret + "\n")
     return secret
 
 

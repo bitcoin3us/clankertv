@@ -101,6 +101,14 @@ class Pollers(unittest.TestCase):
         self.assertEqual(rec["meters"][0]["pct"], 100.0)
         self.assertEqual(rec["meters"][0]["reset_in"], 3600)
 
+    def test_claude_probe_failures_are_explained(self):
+        for status, words in ((404, "update ClankerTV"), (429, "rate-limiting"), (500, "HTTP 500")):
+            bridge.http = FakeHttp({bridge.CLAUDE_USAGE_URL: (403, {}, {}),
+                                    bridge.CLAUDE_MESSAGES_URL: (status, {}, {})})
+            rec = bridge.poll_claude({"type": "claude"})
+            self.assertFalse(rec["ok"])
+            self.assertIn(words, rec["error"])
+
     def test_claude_setup_token_lacks_profile_scope(self):
         # The usage endpoint refuses a setup-token (403, missing user:profile);
         # the header probe must still be tried and its numbers used.
@@ -271,6 +279,21 @@ class TokenLookup(unittest.TestCase):
         self.assertIn("API key", rec["error"])
 
 
+class SecretFile(unittest.TestCase):
+    def test_created_private_and_reused(self):
+        import tempfile
+        from pathlib import Path
+        old = bridge.CONFIG_DIR, bridge.SECRET_FILE
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge.CONFIG_DIR, bridge.SECRET_FILE = Path(tmp), Path(tmp) / "secret"
+            try:
+                secret = bridge.load_or_create_secret({})
+                self.assertEqual(bridge.SECRET_FILE.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(bridge.load_or_create_secret({}), secret)
+            finally:
+                bridge.CONFIG_DIR, bridge.SECRET_FILE = old
+
+
 class ServerKeyParam(unittest.TestCase):
     def test_key_query_parameter(self):
         state = bridge.State()
@@ -284,6 +307,10 @@ class ServerKeyParam(unittest.TestCase):
                 self.assertEqual(json.loads(resp.read())["providers"][0]["id"], "a")
             with self.assertRaises(urllib.error.HTTPError) as cm:
                 urllib.request.urlopen("http://127.0.0.1:%d/usage?key=nope" % port)
+            self.assertEqual(cm.exception.code, 401)
+            # Not ASCII: a refusal, not a dropped connection.
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen("http://127.0.0.1:%d/usage?key=%%C3%%A9" % port)
             self.assertEqual(cm.exception.code, 401)
         finally:
             server.shutdown()

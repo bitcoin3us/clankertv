@@ -164,7 +164,8 @@ def _text_screen(title, body_text):
     screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
     screen.set_style_pad_all(DisplayMetrics.pct_of_width(3), lv.PART.MAIN)
     screen.set_style_border_width(0, lv.PART.MAIN)
-    screen.set_style_pad_row(DisplayMetrics.pct_of_height(5), lv.PART.MAIN)
+    # Capped: 5% of a tall portrait screen is three blank lines.
+    screen.set_style_pad_row(min(16, DisplayMetrics.pct_of_height(5)), lv.PART.MAIN)
     title_label = lv.label(screen)
     title_label.set_text(title)
     title_label.set_style_text_font(lv.font_montserrat_20, lv.PART.MAIN)
@@ -215,7 +216,6 @@ class ClankerSettings(_Page):
     """Top level."""
 
     def getIntent(self):
-        prefs = common.get_prefs()
         return self._intent([
             {
                 "title": "Connect",
@@ -369,31 +369,29 @@ class ApiKeyPage(_Page):
         ])
 
 
+# Only break lines between items: the labels wrap to the screen's width, so
+# a break inside a sentence leaves a ragged half line on a narrow screen.
 HELP_TEXT = (
-    "Three ways to feed the badge. Pick one; you can combine them.\n"
+    "Three ways to feed the badge. Pick one, or combine them.\n"
     "\n"
-    "SETUP TOKEN - recommended\n"
-    "`claude setup-token` on your computer, scan the QR.\n"
-    "+ easiest; works on any Wi-Fi; no computer needed\n"
-    "- token stored on the badge; 1 Haiku token per poll\n"
-    "Shows: session + weekly limits (like Clawdmeter)\n"
+    "SETUP TOKEN (recommended)\n"
+    "Run `claude setup-token` on your computer and scan the QR code.\n"
+    "+ easiest: works on any Wi-Fi, no computer needed\n"
+    "- the token is stored on the badge; each poll spends one Haiku token\n"
+    "Shows: session and weekly limits\n"
     "\n"
-    "BRIDGE - best data, more setup\n"
-    "A small script on your computer polls Claude and the badge polls it.\n"
-    "+ no credential on the badge; free polls; per-model weekly buckets;\n"
-    "  OpenAI and other providers plug in there\n"
-    "- computer must be on and on the same Wi-Fi\n"
-    "- VPN clients with a kill switch (e.g. Obscura, Mullvad, Proton)\n"
-    "  block the badge from reaching the computer; you must disconnect\n"
-    "  the VPN or allow local network access\n"
+    "BRIDGE (best data, more setup)\n"
+    "A small script on your computer polls Claude, and the badge polls it.\n"
+    "+ no Claude login on the badge, free polls, weekly limits per model, "
+    "OpenAI and other providers\n"
+    "- the computer must be on, and on the same Wi-Fi\n"
+    "- a VPN with a kill switch (Obscura, Mullvad, Proton) stops the badge "
+    "reaching the computer: disconnect it or allow local network access\n"
     "\n"
-    "API KEY - not for Claude limits\n"
-    "sk-ant-api keys are pay-per-token and report no subscription usage.\n"
-    "Use API keys only for pay-per-use meters: OpenRouter, DeepSeek and\n"
-    "xAI from the badge; OpenAI and Anthropic API spend via the bridge.\n"
-    "\n"
-    "Most gadgets like this use the bridge pattern; on this badge the\n"
-    "setup token is the simplest reliable choice."
+    "API KEY (not for Claude limits)\n"
+    "sk-ant-api keys are pay-per-token and report no subscription usage. "
+    "Use API keys for pay-per-use meters: OpenRouter, DeepSeek and xAI from "
+    "the badge, OpenAI and Anthropic API spend through the bridge."
 )
 
 
@@ -405,26 +403,26 @@ class HelpActivity(Activity):
 
 WORKS_WITH_TEXT = (
     "WORKS\n"
-    "- Claude subscription (Pro/Max/Team): session + weekly limits\n"
-    "  via setup token or bridge\n"
-    "- Claude Enterprise / overage spend (same headers)\n"
-    "- Anthropic API (Console) spend: bridge, admin key, orgs only\n"
-    "- OpenAI API spend: bridge, admin key + budget\n"
-    "- OpenRouter: credit used, daily/weekly/monthly spend\n"
+    "- Claude subscription (Pro, Max, Team): session and weekly limits, "
+    "by setup token or bridge\n"
+    "- Claude Enterprise and overage spend: same connection\n"
+    "- Anthropic API spend: bridge with an admin key, organisations only\n"
+    "- OpenAI API spend: bridge with an admin key and a budget\n"
+    "- OpenRouter: credit used, daily, weekly and monthly spend\n"
     "- DeepSeek: remaining balance\n"
-    "- xAI / Grok API: cycle spend vs soft limit, prepaid balance\n"
-    "  (management key + team ID)\n"
-    "- Anything else you can script: the bridge's command/url providers\n"
+    "- xAI / Grok API: spend against the soft limit, prepaid balance "
+    "(management key and team ID)\n"
+    "- Anything you can script: the bridge's command and url providers\n"
     "\n"
     "DOES NOT WORK (no public usage API)\n"
-    "- ChatGPT Plus/Pro message limits\n"
-    "- Gemini Advanced / Google AI Pro limits\n"
-    "- GitHub Copilot, Cursor, Windsurf quotas\n"
+    "- ChatGPT Plus and Pro message limits\n"
+    "- Gemini Advanced and Google AI Pro limits\n"
+    "- GitHub Copilot, Cursor and Windsurf quotas\n"
     "- Local models (Ollama, LM Studio)\n"
     "\n"
     "POSSIBLE WITH YOUR OWN SCRIPT\n"
-    "- Gemini API (Cloud Billing export), Groq, Mistral, Together,\n"
-    "  Fireworks: dashboard-only or no balance endpoint"
+    "- Gemini API, Groq, Mistral, Together, Fireworks: they only have a "
+    "dashboard, or no balance endpoint"
 )
 
 
@@ -459,7 +457,12 @@ READING_TEXT = (
     "usage evenly over the window.\n\n"
     "Clanker, bottom left, shows how it is going: happy, working, "
     "working hard, tired, sleeping, worried (a source fails), angry "
-    "(near a limit)."
+    "(near a limit).\n\n"
+    "Now and then he comments on your pace. \"Clank harder!\" means some of "
+    "your weekly allowance is on course to go unused. \"Step away from the "
+    "computer!\" means a limit is on course to run out before it resets.\n\n"
+    "\"No update for 2h 5m\" means polls are failing and the numbers are "
+    "that old. The provider's page says why."
 )
 
 

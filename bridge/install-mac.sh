@@ -20,6 +20,8 @@ if [[ ! -f "$HOME/.config/clankertv/config.json" ]]; then
   printf '{\n  "providers": [ { "type": "claude" } ]\n}\n' > "$HOME/.config/clankertv/config.json"
   echo "wrote default config to ~/.config/clankertv/config.json"
 fi
+# It may hold admin keys and tokens.
+chmod 600 "$HOME/.config/clankertv/config.json"
 sed -e "s|__BRIDGE_DIR__|$here|g" -e "s|__HOME__|$HOME|g" \
   "$here/$label.plist" > "$plist"
 launchctl unload "$plist" 2>/dev/null || true

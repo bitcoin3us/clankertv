@@ -23,6 +23,8 @@ class Choose(unittest.TestCase):
     def test_nothing_to_show(self):
         self.assertEqual(face.choose(False), face.SLEEPING)
         self.assertEqual(face.choose(False, fetching=True), face.WORKING)
+        # A first poll that failed is a problem, not a nap.
+        self.assertEqual(face.choose(False, errors=True), face.WORRIED)
 
     def test_calm_then_asleep(self):
         self.assertEqual(face.choose(True, worst_level=0, quiet_s=60), face.HAPPY)
@@ -52,6 +54,8 @@ class Choose(unittest.TestCase):
         self.assertEqual(face.label(face.HAPPY), "All good")
         self.assertEqual(face.label(face.ANGRY), "Near the limit")
         self.assertEqual(face.label(face.ANGRY, limit_reached=True), "Limit reached")
+        self.assertEqual(face.label(face.WORRIED), "Update failed")
+        self.assertEqual(face.label(face.WORRIED, partial=True), "A source failed")
         for emo in face.EMOTIONS:
             self.assertTrue(face.label(emo))
 
@@ -61,12 +65,21 @@ class PaceQuips(unittest.TestCase):
 
     def test_pace(self):
         self.assertIsNone(face.pace([]))
-        self.assertIsNone(face.pace([(self.H5, 2), (self.D7, -3)]))           # within 5 points
-        self.assertEqual(face.pace([(self.H5, 12), (self.D7, -30)]), face.AHEAD)  # session over pace wins
-        self.assertEqual(face.pace([(self.H5, -40), (self.D7, -20)]), face.BEHIND)
+        def pace(session, weekly):
+            return face.pace([(self.H5, session, True), (self.D7, weekly, True)])
+        self.assertIsNone(pace(2, -3))                      # within 5 points
+        self.assertEqual(pace(12, -30), face.AHEAD)         # session over pace wins
+        self.assertEqual(pace(-40, -20), face.BEHIND)
         # Behind only counts on the longest window (the weekly allowance).
-        self.assertIsNone(face.pace([(self.H5, -40), (self.D7, 0)]))
-        self.assertIsNone(face.pace([(None, -40), (self.H5, None)]))
+        self.assertIsNone(pace(-40, 0))
+        self.assertIsNone(face.pace([(None, -40, True), (self.H5, None, True)]))
+
+    def test_unspent_budget_is_not_behind(self):
+        month = 30 * 86400
+        self.assertIsNone(face.pace([(month, -40, False)]))
+        self.assertIsNone(face.pace([(self.D7, 0, True), (month, -40, False)]))
+        self.assertEqual(face.pace([(self.D7, -20, True), (month, 0, False)]), face.BEHIND)
+        self.assertEqual(face.pace([(month, 20, False)]), face.AHEAD)
 
     def test_quip_slots_and_rotation(self):
         cycle, show = face.QUIP_CYCLE_S, face.QUIP_S

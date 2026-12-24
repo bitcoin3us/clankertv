@@ -13,7 +13,8 @@ small *bridge* on your computer.
 
 ## What you see
 
-- **All providers** page: one row per provider with its primary meter.
+- **All providers** page: one row per provider with its primary meter, or
+  its fullest one if that is in the red (80 % or more).
 - One page per provider: every meter as a card with a big percentage, a bar,
   "Resets in ..." countdown and a pace line. The white tick on a bar is where
   you would be if usage were spread evenly across the window.
@@ -31,10 +32,15 @@ small *bridge* on your computer.
   even pace (you'll hit that limit early): "Easy! Go outside and touch
   grass." or "Step away from the computer!". When your weekly allowance is
   more than 5 points behind (some of it will reset unused): "Clank harder!"
-  or "Don't leave tokens on the table!". Long lines scroll on small screens.
-- Header shows how old the reading is, and "stale" if polls keep failing.
-  A provider whose poll fails keeps its last reading with the error shown;
-  when Claude reports you are rate-limited the header says "Limit reached".
+  or "Don't leave tokens on the table!". A spending budget never counts as
+  behind. Long lines scroll on small screens.
+- The status line also shows how old the reading is, or "No update for
+  2h 5m" when polls are failing. A provider whose poll fails keeps its last
+  reading, with its age and the error above it. A poll that gets nothing is
+  tried again after 30 seconds, then a minute, then at the refresh rate; a
+  poll that found no Wi-Fi is tried again as soon as there is some.
+- When Claude reports that the session or the weekly limit is used up, the
+  header says "Limit reached".
 
 Swipe left/right or use the arrows to change page; the gear opens settings.
 
@@ -46,7 +52,7 @@ Set any combination in the app's settings:
 | --- | --- | --- |
 | Bridge URL (+ secret) | The ClankerTV bridge on your computer: Claude via your Claude Code login, OpenAI costs, OpenRouter, and anything you script | LAN |
 | Claude token (direct) | `api.anthropic.com` with a long-lived token from `claude setup-token`; reads the unified rate-limit headers off a 1-token Haiku call, like Clawdmeter's daemon (so every poll spends one Haiku output token; 2 minutes is the default interval) | Badge |
-| OpenRouter API key | `openrouter.ai/api/v1/key`: credit used / limit, today / week / month spend | Badge |
+| OpenRouter API key | `openrouter.ai/api/v1/key`: credit used against the key's limit (this day, week or month if the limit resets), today / week / month spend | Badge |
 | DeepSeek API key | `api.deepseek.com/user/balance`: remaining balance (and granted credit) | Badge |
 | xAI management key + team ID | Management API: this cycle's spend against the soft spending limit, prepaid balance | Badge |
 
@@ -209,12 +215,12 @@ python3 tools/build_assets.py                  # regenerate the icon and both ho
 For the desktop MPOS build, symlink `org.zaptv.clankertv` into
 `MicroPythonOS/internal_filesystem/apps/` and start the app with
 `AppManager.start_app("org.zaptv.clankertv")` from `mpos_controller.py`.
-The graphical tests (`tests/test_keypad.py`, `tests/test_clankertv_about.py`)
-run on that build with `./scripts/test_runner.py /path/to/tests/<test>.py`
+The graphical tests (`tests/test_keypad.py`, `tests/test_refresh.py`,
+`tests/test_clankertv_about.py`) run on that build with `./scripts/test_runner.py /path/to/tests/<test>.py`
 from the MicroPythonOS checkout, and so does
 `tests/test_clankertv_usage_core.py`, which runs the Claude usage parser on
 MicroPython (its str lacks methods such as `title()` that the CPython tests
-take for granted). All three skip themselves under CPython.
+take for granted). All four skip themselves under CPython.
 
 ## Notes on the Claude data
 
@@ -232,6 +238,12 @@ take for granted). All three skip themselves under CPython.
 - Reset countdowns are computed against the API reply's own `Date` header,
   so the badge needs no synchronised clock.
 
+- The 1-token probe needs a model that setup tokens may call from outside
+  Claude Code. That is Haiku 4.5 (`CLAUDE_PROBE_MODEL` in
+  `clankertv_core.py`), which Anthropic may retire any time after
+  15 October 2026. Haiku 5.5 answered 429 with no usage headers when tried
+  on 2026-12-24. If the model goes, the app says so and needs an update.
+
 ## Testing on a badge
 
 `tools/install_on_badge.py` builds `dist/org.zaptv.clankertv_<version>.mpk`
@@ -246,11 +258,17 @@ HTTP and a direct OpenRouter poll over HTTPS both work from the badge.
 
 ## Privacy
 
-Credentials stay where you put them: the direct token and the OpenRouter key
+Credentials stay where you put them: the direct token and the API keys
 live in the app's preferences on the badge (masked in the settings list); the
 bridge reads your Claude Code login locally and only ever sends derived
 percentages to the badge, guarded by the secret. Nothing is sent anywhere
 else.
+
+Two limits to know about. The preferences are plain files, so anyone who
+holds the badge can read the keys. And MicroPythonOS ships no list of
+certificate authorities, so the badge's HTTPS is encrypted but does not
+check who it is talking to: on a network you don't trust, someone could
+pose as the provider and collect the token.
 
 ## License
 

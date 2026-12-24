@@ -74,6 +74,11 @@ READING = [
     "Clanker, bottom left, shows how it is going: happy, working, working "
     "hard, tired, sleeping, worried (a source fails), angry (near a "
     "limit).",
+    "Now and then he comments on your pace. \"Clank harder!\" means some of "
+    "your weekly allowance is on course to go unused. \"Step away from the "
+    "computer!\" means a limit is on course to run out before it resets.",
+    "\"No update for 2h 5m\" means polls are failing and the numbers are "
+    "that old. The provider's page says why.",
 ]
 LOGO_H = 44
 BACK = 50

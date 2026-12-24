@@ -50,7 +50,7 @@ LABELS = {
     WORKING_HARD: "Working hard",
     TIRED: "Tired",
     ANGRY: "Near the limit",
-    WORRIED: "Some sources failed",
+    WORRIED: "Update failed",
 }
 
 # Usage that has not gone up for this long sends Clanker to sleep.
@@ -77,7 +77,9 @@ def choose(has_data, fetching=False, mood=0, worst_level=None, limit_reached=Fal
     quiet_s       seconds since usage last went up (None = unknown)
     """
     if not has_data:
-        return WORKING if fetching else SLEEPING
+        if fetching:
+            return WORKING
+        return WORRIED if errors else SLEEPING
     if limit_reached or worst_level == 2:
         return ANGRY
     if errors:
@@ -114,20 +116,21 @@ QUIP_S = 6
 
 
 def pace(diffs, tolerance=PACE_TOLERANCE):
-    """AHEAD, BEHIND or None from (window_s, pct_used - pct_expected) pairs.
+    """AHEAD, BEHIND or None from (window_s, pct_used - pct_expected, prepaid)
+    tuples, one per meter. `prepaid` is True for an allowance you have paid
+    for either way, False for a budget of money you spend as you go.
 
     Ahead as soon as any windowed meter is over its even pace, since that
     is the limit you will hit first. Behind only when the longest window
     (the weekly limit, for Claude) is under pace: that is the allowance
-    that is lost for good when it resets.
+    that is lost for good when it resets. Being under a spending budget
+    is never behind: that is money saved.
     """
-    diffs = [(w, d) for w, d in diffs if w and d is not None]
-    if not diffs:
-        return None
-    if any(d > tolerance for _, d in diffs):
+    diffs = [m for m in diffs if m[0] and m[1] is not None]
+    if any(d > tolerance for _, d, _ in diffs):
         return AHEAD
-    longest = max(diffs, key=lambda wd: wd[0])
-    if longest[1] < -tolerance:
+    prepaid = [m for m in diffs if m[2]]
+    if prepaid and max(prepaid, key=lambda m: m[0])[1] < -tolerance:
         return BEHIND
     return None
 
@@ -143,9 +146,12 @@ def quip(state, now_s):
     return lines[(now_s // QUIP_CYCLE_S) % len(lines)]
 
 
-def label(emotion, limit_reached=False):
+def label(emotion, limit_reached=False, partial=False):
+    """Status text. `partial`: only some of several sources failed."""
     if emotion == ANGRY and limit_reached:
         return "Limit reached"
+    if emotion == WORRIED and partial:
+        return "A source failed"
     return LABELS.get(emotion, "")
 
 
