@@ -264,11 +264,23 @@ bridge reads your Claude Code login locally and only ever sends derived
 percentages to the badge, guarded by the secret. Nothing is sent anywhere
 else.
 
-Two limits to know about. The preferences are plain files, so anyone who
-holds the badge can read the keys. And MicroPythonOS ships no list of
-certificate authorities, so the badge's HTTPS is encrypted but does not
-check who it is talking to: on a network you don't trust, someone could
-pose as the provider and collect the token.
+Before the badge sends a token or key over HTTPS, it checks the server's
+certificate: the right name, valid dates, and issued by one of the
+certificate authorities in `clankertv_roots.py` (from Mozilla's list). A
+server that fails gets nothing, and the provider's page says why. This
+means that:
+
+- the badge's clock has to be set. MicroPythonOS sets it when it joins
+  Wi-Fi, and ClankerTV asks again if that failed; a network that blocks NTP
+  stops the HTTPS polls.
+- a bridge behind HTTPS needs a certificate from one of those authorities.
+  A self-signed one is refused. Plain `http://` on your own network, which
+  is what the bridge serves, is not affected.
+- if a provider moves to an authority that is not in the file, ClankerTV
+  needs an update.
+
+The preferences are plain files, so anyone who holds the badge can read the
+keys.
 
 ## License
 

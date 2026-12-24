@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIB="${ZAPTV_LIB:-$ROOT/../dev-zaptv-lib}"
 APP="$ROOT/org.zaptv.clankertv"
-MODULES=(clankertv_core.py clankertv_providers.py)
+MODULES=(clankertv_core.py clankertv_providers.py clankertv_roots.py)
 
 [[ -d "$LIB/.git" ]] || { echo "zaptv-lib checkout not found at $LIB" >&2; exit 1; }
 if [[ -n "$(git -C "$LIB" status --porcelain -- "${MODULES[@]}")" ]]; then

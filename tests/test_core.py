@@ -448,6 +448,7 @@ class Providers(unittest.TestCase):
         self.assertTrue(results[1][1][0]["ok"])
         self.assertEqual(P.describe_error(ValueError("bad")), "bad")
         self.assertEqual(P.describe_error(MemoryError()), "MemoryError")
+        self.assertEqual(P.describe_error(OSError(113)), "Could not connect (error 113)")
 
     def test_build_sources_normalizes_secrets(self):
         import clankertv_providers as P
@@ -512,6 +513,84 @@ class Requests(unittest.TestCase):
         self.assertEqual(P.BridgeSource("https://b/usage").url, "https://b/usage")
         rec = self.fetch(P.BridgeSource("http://b"), (200, {}, b"<html>"))
         self.assertIn("check the URL", rec["error"])
+
+
+class Certificates(unittest.TestCase):
+    """Which authorities are tried, and what a refusal says. The checking
+    itself is mbedTLS's; here the connection is faked."""
+
+    UNTRUSTED = ValueError("The certificate is not correctly signed by the trusted CA\n")
+
+    def setUp(self):
+        import clankertv_providers as P
+        self.P, self.tried = P, []
+        self.saved = P._http_request, P._tls_context, P._clock_epoch, P._CLOCK_WAIT_S
+        P._group_for.clear()
+        P._tls_context = lambda group: group
+        P._clock_epoch = lambda: P._CLOCK_SET + 1
+
+    def tearDown(self):
+        P = self.P
+        P._http_request, P._tls_context, P._clock_epoch, P._CLOCK_WAIT_S = self.saved
+        P._group_for.clear()
+
+    def get(self, outcome, url="https://h/x"):
+        import asyncio
+
+        async def fake(method, url, headers, body, timeout, user_agent, sslctx=None):
+            self.tried.append(sslctx)
+            result = outcome(sslctx)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        self.P._http_request = fake
+        self.tried = []
+        return asyncio.run(self.P.http_request("GET", url))
+
+    def refused(self, outcome):
+        with self.assertRaises(self.P.CertificateError) as cm:
+            self.get(outcome)
+        return str(cm.exception)
+
+    def test_finds_the_group_that_knows_the_issuer_and_remembers_it(self):
+        def only_group_1(group):
+            return "ok" if group == 1 else self.UNTRUSTED
+        self.assertEqual(self.get(only_group_1), "ok")
+        self.assertEqual(self.tried, [0, 1])
+        self.assertEqual(self.get(only_group_1), "ok")
+        self.assertEqual(self.tried, [1])
+
+    def test_unknown_issuer_is_refused_after_every_group(self):
+        self.assertIn("nothing was sent", self.refused(lambda g: self.UNTRUSTED))
+        self.assertEqual(self.tried, list(range(len(self.P.roots.GROUPS))))
+        self.assertEqual(self.P._group_for, {})
+
+    def test_other_refusals_are_not_retried(self):
+        for reason, words in (("The certificate validity has expired\n", "wrong dates"),
+                              ("The certificate validity starts in the future\n", "wrong dates"),
+                              ("The certificate Common Name (CN) does not match with the expected CN\n",
+                               "another site")):
+            self.assertIn(words, self.refused(lambda g: ValueError(reason)))
+            self.assertEqual(self.tried, [0])
+
+    def test_unset_clock_stops_https_but_not_http(self):
+        self.P._clock_epoch = lambda: 946684800
+        self.P._CLOCK_WAIT_S = 0
+        self.assertIn("clock is not set", self.refused(lambda g: "ok"))
+        self.assertEqual(self.tried, [])
+        self.assertEqual(self.get(lambda g: "ok", "http://192.168.1.20:8765/usage"), "ok")
+        self.assertEqual(self.tried, [None])
+
+    def test_roots_are_certificates(self):
+        import base64
+        self.assertEqual(len(self.P.roots.GROUPS), 3)
+        for group in self.P.roots.GROUPS:
+            self.assertGreaterEqual(len(group), 5)
+            for cert in group:
+                self.assertIsInstance(cert, str)        # a missing comma would join two
+                der = base64.b64decode(cert, validate=True)
+                self.assertEqual(der[0], 0x30)
+                self.assertEqual(len(der), 4 + int.from_bytes(der[2:4], "big"))
 
 
 class Status(unittest.TestCase):
