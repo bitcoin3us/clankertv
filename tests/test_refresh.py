@@ -142,9 +142,19 @@ class TestRefresh(unittest.TestCase):
     def test_removed_source_stops_setting_the_mood(self):
         app = _app()
         app._apply(_claude())
-        self.assertEqual(list(app._trackers), ["claude"])
+        self.assertEqual(list(app._trackers), [("claude", "claude")])
         app._apply([("xai", [CORE.make_record("xai", "xAI", [CORE.make_meter("Prepaid", used=3)])])])
         self.assertEqual(list(app._trackers), [])
+
+    def test_two_sources_for_one_provider_are_tracked_apart(self):
+        # A bridge and a setup token that watch different Claude accounts:
+        # going back and forth between their numbers is not new usage.
+        app = _app()
+        both = _claude(session=20) + [("bridge", _claude(session=60)[0][1])]
+        app._apply(both)
+        app._last_rise = quiet = app._now() - 3600
+        app._apply(both)
+        self.assertEqual(app._last_rise, quiet)
 
     def test_demo_numbers_do_not_outlive_the_demo(self):
         app = _app()

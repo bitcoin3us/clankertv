@@ -44,6 +44,10 @@ small *bridge* on your computer.
 
 Swipe left/right or use the arrows to change page; the gear opens settings.
 
+The dashboard keeps the screen on for as long as it is open, whatever
+MicroPythonOS's Screen Dim and Screen Off settings say. The settings and
+help pages follow those settings.
+
 ## Sources
 
 Set any combination in the app's settings:
@@ -165,8 +169,8 @@ Everything is normalised to one JSON shape, documented at the top of
             {"label": "Month", "used": 3.5, "limit": 20, "unit": "$"}]}
 ```
 
-`reset_in` is seconds from the moment of the reading, so the badge does not
-need a synchronised clock. Three ways to add one:
+`reset_in` is seconds from the moment of the reading, so the badge's own
+clock plays no part in it. Three ways to add one:
 
 1. **Script** — write anything that prints that JSON and add it to the bridge
    config as a `command` provider. No Python required.
@@ -216,11 +220,14 @@ For the desktop MPOS build, symlink `org.zaptv.clankertv` into
 `MicroPythonOS/internal_filesystem/apps/` and start the app with
 `AppManager.start_app("org.zaptv.clankertv")` from `mpos_controller.py`.
 The graphical tests (`tests/test_keypad.py`, `tests/test_refresh.py`,
-`tests/test_clankertv_about.py`) run on that build with `./scripts/test_runner.py /path/to/tests/<test>.py`
-from the MicroPythonOS checkout, and so does
+`tests/test_keep_screen_on.py`, `tests/test_clankertv_about.py`) run on that
+build with `./scripts/test_runner.py /path/to/tests/<test>.py` from the
+MicroPythonOS checkout, and so does
 `tests/test_clankertv_usage_core.py`, which runs the Claude usage parser on
 MicroPython (its str lacks methods such as `title()` that the CPython tests
-take for granted). All four skip themselves under CPython.
+take for granted). All five skip themselves under CPython;
+`tests/test_keep_screen_on.py` also skips on MicroPythonOS 0.25.0 and older,
+which have no screen timeout.
 
 ## Notes on the Claude data
 
@@ -236,8 +243,8 @@ take for granted). All four skip themselves under CPython.
   the one number in the app that has not been verified against a live
   account (the percentage is taken as reported and is safe).
 - Reset countdowns are computed against the API reply's own `Date` header,
-  so the badge needs no synchronised clock.
-
+  so they are right even while the badge's clock is a little off. (The
+  clock does have to be set for HTTPS: see Privacy.)
 - The 1-token probe needs a model that setup tokens may call from outside
   Claude Code. That is Haiku 4.5 (`CLAUDE_PROBE_MODEL` in
   `clankertv_core.py`), which Anthropic may retire any time after

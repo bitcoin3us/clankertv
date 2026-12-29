@@ -11,8 +11,10 @@
 """Unit tests for the shared logic. Run with:  python3 -m unittest discover tests"""
 
 import os
+import struct
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "org.zaptv.clankertv"))
@@ -97,6 +99,16 @@ class ClaudeParsing(unittest.TestCase):
         self.assertEqual(head(90, 85), "0")
         self.assertEqual(head(None, 95), "1")
         self.assertIsNone(core.headline_meter(core.make_record("c", "C")))
+
+    def test_reset_times_survive_a_badges_floats(self):
+        # MicroPython on ESP32 has 32-bit floats: 128 s a step for a date.
+        def badge_num(value, default=None):
+            return default if value is None else struct.unpack("f", struct.pack("f", float(value)))[0]
+        headers = {"anthropic-ratelimit-unified-5h-utilization": "0.11",
+                   "anthropic-ratelimit-unified-5h-reset": "1798575000"}
+        with mock.patch.object(core, "_num", badge_num):
+            rec = core.claude_from_headers(headers, 1798575000 - 731)
+        self.assertEqual(rec["meters"][0]["reset_in"], 731)
 
     def test_enterprise_headers(self):
         headers = {

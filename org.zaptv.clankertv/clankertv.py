@@ -45,6 +45,11 @@ RETRY_S = 30
 
 class ClankerTV(Activity):
 
+    # A desk monitor nobody touches: without this, MicroPythonOS releases
+    # after 0.25.0 dim the screen at 30 s and switch it off at 60 s. Older
+    # ones ignore it. The settings and help pages may still time out.
+    keep_screen_on = True
+
     def onCreate(self):
         self._prefs = common.get_prefs()
         self._now = common.Uptime()     # all times below are in its seconds
@@ -155,8 +160,9 @@ class ClankerTV(Activity):
         self._fetched_at = None     # when the newest reading was taken
         self._page = 0
         self._drawn_page = None     # the page the body shows now
-        self._trackers = {}         # record id -> RateTracker
-        self._last_pct = {}         # record id -> last primary-meter pct
+        # By (source, record id): a bridge and a token can both say "claude".
+        self._trackers = {}         # -> RateTracker
+        self._last_pct = {}         # -> last primary-meter pct
         self._last_rise = None      # when usage last went up (for sleeping)
 
     def _fit_status(self):
@@ -273,25 +279,25 @@ class ClankerTV(Activity):
         else:
             self._failures += 1
         # A source that is gone must not keep setting Clanker's mood.
-        ids = [rec["id"] for rec in self._records]
+        keys = [(rec["src"], rec["id"]) for rec in self._records]
         for known in (self._trackers, self._last_pct):
-            for gone in [i for i in known if i not in ids]:
+            for gone in [k for k in known if k not in keys]:
                 del known[gone]
-        for rec in self._records:
+        for key, rec in zip(keys, self._records):
             if rec.get("stale"):
                 continue
             meter = core.primary_meter(rec)
             if meter is not None and meter.get("window"):
-                tracker = self._trackers.get(rec["id"])
+                tracker = self._trackers.get(key)
                 if tracker is None:
-                    tracker = self._trackers[rec["id"]] = core.RateTracker()
+                    tracker = self._trackers[key] = core.RateTracker()
                 tracker.sample(now, meter.get("pct"))
             pct = meter.get("pct") if meter is not None else None
             if pct is not None:
-                last = self._last_pct.get(rec["id"])
+                last = self._last_pct.get(key)
                 if last is not None and pct > last + 0.01:
                     self._last_rise = now
-                self._last_pct[rec["id"]] = pct
+                self._last_pct[key] = pct
         if self._last_rise is None and self._last_pct:
             self._last_rise = now
         # A failed poll keeps the old readings, so it must not make them
